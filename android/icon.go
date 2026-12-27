@@ -21,32 +21,31 @@ var androidIconDensities = []struct {
 	{"mipmap-xxxhdpi", 192},
 }
 
-// applyAndroidIcon replaces the generated launcher icons with the configured
-// PNG icon when cfg.Package.Icon is set.
-func applyAndroidIcon(cfg *Config, rootDir, projDir string) error {
+// androidIconFiles scales the configured PNG icon (cfg.Package.Icon) into the
+// launcher mipmaps, keyed by path relative to the Gradle project directory.
+// It returns nil when no icon is configured.
+func androidIconFiles(cfg *Config, rootDir string) (map[string][]byte, error) {
 	iconPath := cfg.Package.Icon
 	if iconPath == "" {
-		return nil
+		return nil, nil
 	}
 	if !filepath.IsAbs(iconPath) {
 		iconPath = filepath.Join(rootDir, iconPath)
 	}
 	data, err := os.ReadFile(iconPath)
 	if err != nil {
-		return fmt.Errorf("package.icon %q: %w", cfg.Package.Icon, err)
+		return nil, fmt.Errorf("package.icon %q: %w", cfg.Package.Icon, err)
 	}
-	resDir := filepath.Join(projDir, "app", "src", "main", "res")
+	out := map[string][]byte{}
 	for _, d := range androidIconDensities {
 		scaled := appkit.ScaleIconPNG(data, d.size)
 		if len(scaled) == 0 {
-			return fmt.Errorf("package.icon %q: not a valid PNG image", cfg.Package.Icon)
+			return nil, fmt.Errorf("package.icon %q: not a valid PNG image", cfg.Package.Icon)
 		}
 		for _, name := range []string{"ic_launcher.png", "ic_launcher_round.png"} {
-			p := filepath.Join(resDir, d.dir, name)
-			if err := os.WriteFile(p, scaled, 0o644); err != nil {
-				return err
-			}
+			rel := filepath.ToSlash(filepath.Join("app", "src", "main", "res", d.dir, name))
+			out[rel] = scaled
 		}
 	}
-	return nil
+	return out, nil
 }

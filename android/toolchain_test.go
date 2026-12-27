@@ -1,6 +1,8 @@
 package android
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -46,5 +48,39 @@ func TestInstallGuards(t *testing.T) {
 func TestCmdlineToolsURL(t *testing.T) {
 	if !strings.Contains(cmdlineToolsURL(), "commandlinetools") {
 		t.Errorf("unexpected cmdline tools URL: %s", cmdlineToolsURL())
+	}
+}
+
+func TestWriteEnvUsesAppkitHome(t *testing.T) {
+	home := t.TempDir()
+	appkitHome := filepath.Join(home, "appkit-home")
+	t.Setenv("HOME", home)
+	t.Setenv("APPKIT_HOME", appkitHome)
+	sdk, err := ManagedSDKDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sdk != filepath.Join(appkitHome, "sdk") {
+		t.Fatalf("ManagedSDKDir = %q, want under APPKIT_HOME", sdk)
+	}
+	if err := WriteEnv(sdk, "29.0.14206865"); err != nil {
+		t.Fatal(err)
+	}
+	env, err := os.ReadFile(filepath.Join(appkitHome, "env"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`APPKIT_HOME="` + appkitHome + `"`,
+		`ANDROID_HOME="` + sdk + `"`,
+		`ANDROID_SDK_ROOT="` + sdk + `"`,
+		`ANDROID_NDK_HOME="` + filepath.Join(sdk, "ndk", "29.0.14206865") + `"`,
+	} {
+		if !strings.Contains(string(env), want) {
+			t.Errorf("env file missing %q:\n%s", want, env)
+		}
+	}
+	if strings.Contains(string(env), filepath.Join(home, "Android")) {
+		t.Errorf("env file should point at the managed SDK:\n%s", env)
 	}
 }

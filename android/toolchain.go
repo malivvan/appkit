@@ -266,8 +266,8 @@ func aptHasPackage(pkg string) bool {
 }
 
 // InstallSDK downloads the Android command-line tools if needed, accepts the
-// licenses, installs platform-tools/platform/build-tools/NDK, and writes the
-// environment file.
+// licenses, installs platform-tools/platform/build-tools/NDK into the managed
+// ~/.appkit/sdk directory, and writes the environment file.
 func InstallSDK(compileSDK int, ndkVersion string, yes bool) error {
 	if compileSDK == 0 {
 		compileSDK = 35
@@ -275,10 +275,12 @@ func InstallSDK(compileSDK int, ndkVersion string, yes bool) error {
 	if ndkVersion == "" {
 		ndkVersion = DefaultNDKVersion
 	}
-	sdk, err := FindSDK()
+	sdk, err := ManagedSDKDir()
 	if err != nil {
-		home, _ := os.UserHomeDir()
-		sdk = filepath.Join(home, "Android", "Sdk")
+		return err
+	}
+	if err := os.MkdirAll(sdk, 0o755); err != nil {
+		return err
 	}
 	if err := os.MkdirAll(filepath.Join(sdk, "cmdline-tools"), 0o755); err != nil {
 		return err
@@ -394,28 +396,32 @@ func downloadCmdlineTools(sdk string) error {
 	return nil
 }
 
-// WriteEnv writes ~/.appkit/env and ensures it is sourced from the user's
-// shell rc file.
+// WriteEnv writes ~/.appkit/env (managed toolchain paths) and ensures it is
+// sourced from the user's shell rc file.
 func WriteEnv(sdk, ndkVersion string) error {
 	if ndkVersion == "" {
 		ndkVersion = DefaultNDKVersion
 	}
-	home, err := os.UserHomeDir()
+	dir, err := AppkitHome()
 	if err != nil {
 		return err
 	}
-	dir := filepath.Join(home, ".appkit")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
 	envPath := filepath.Join(dir, "env")
-	content := fmt.Sprintf(`export ANDROID_HOME=%q
+	content := fmt.Sprintf(`export APPKIT_HOME=%q
+export ANDROID_HOME=%q
 export ANDROID_SDK_ROOT=%q
 export ANDROID_NDK_HOME=%q
 export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
-`, sdk, sdk, filepath.Join(sdk, "ndk", ndkVersion))
+`, dir, sdk, sdk, filepath.Join(sdk, "ndk", ndkVersion))
 	if err := os.WriteFile(envPath, []byte(content), 0o644); err != nil {
 		return err
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil
 	}
 	sourceLine := fmt.Sprintf(". %q\n", envPath)
 	for _, rc := range []string{".bashrc", ".zshrc"} {

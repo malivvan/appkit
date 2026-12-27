@@ -32,7 +32,8 @@ missing.
 
 With --fix, install missing packages and SDK components (CachyOS/Arch via
 pacman, Ubuntu/Debian via apt, plus the Android SDK/NDK) and write
-~/.appkit/env. --yes allows non-interactive sudo operations. Use --udev to
+~/.appkit/env (the SDK/NDK live in ~/.appkit/sdk). --yes allows non-interactive
+sudo operations. Use --udev to
 install the Samsung/Google USB udev rules.`,
 		Example: `  appkit doctor
   appkit doctor --json

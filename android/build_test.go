@@ -6,13 +6,24 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
+// testAppkitHome isolates the ~/.appkit layout (toolchain + scaffolds) in a
+// temporary directory for a test.
+func testAppkitHome(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("APPKIT_HOME", home)
+	return home
+}
+
 func TestGenerateRendersTemplate(t *testing.T) {
+	appkitHome := testAppkitHome(t)
 	root := t.TempDir()
 	cfg := Default()
 	cfg.AppID = "com.example.remote"
@@ -90,6 +101,34 @@ func TestGenerateRendersTemplate(t *testing.T) {
 	} else if info.Mode()&0o111 == 0 {
 		t.Error("gradlew is not executable")
 	}
+	// The scaffold belongs to the appkit home, not the project repository.
+	if !strings.HasPrefix(proj.Dir, filepath.Join(appkitHome, "projects")+string(filepath.Separator)) {
+		t.Errorf("scaffold dir = %q, want under %q", proj.Dir, filepath.Join(appkitHome, "projects"))
+	}
+	if _, err := os.Stat(filepath.Join(root, "build", "android")); !os.IsNotExist(err) {
+		t.Errorf("project should not carry a build/android tree: %v", err)
+	}
+	// No Java/Gradle files may be generated inside the project repository.
+	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() && (strings.HasSuffix(p, ".java") || strings.HasSuffix(p, ".gradle")) {
+			t.Errorf("project contains generated Android file %s", p)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// project.json records which project owns this persistent scaffold.
+	meta, err := os.ReadFile(filepath.Join(proj.Dir, "project.json"))
+	if err != nil {
+		t.Fatalf("project.json missing: %v", err)
+	}
+	if !strings.Contains(string(meta), cfg.AppID) {
+		t.Errorf("project.json does not mention app id: %s", meta)
+	}
 }
 
 func TestABITargetMapping(t *testing.T) {
@@ -138,6 +177,7 @@ func TestBuildTagsAlwaysIncludeAndroid(t *testing.T) {
 }
 
 func TestFindSDKAndNDKEnv(t *testing.T) {
+	testAppkitHome(t)
 	sdk := t.TempDir()
 	t.Setenv("ANDROID_HOME", sdk)
 	t.Setenv("ANDROID_SDK_ROOT", "")
@@ -193,6 +233,7 @@ func TestBuildGoDirAndMergeEnv(t *testing.T) {
 }
 
 func TestCleanAndGenerateOnlyInvalid(t *testing.T) {
+	testAppkitHome(t)
 	root := t.TempDir()
 	for _, p := range []string{filepath.Join("build", "android"), "bin"} {
 		if err := os.MkdirAll(filepath.Join(root, p), 0o755); err != nil {
@@ -218,6 +259,7 @@ func TestCleanAndGenerateOnlyInvalid(t *testing.T) {
 }
 
 func TestOverlayKeyRespectsGoDir(t *testing.T) {
+	testAppkitHome(t)
 	root := t.TempDir()
 	cfg := Default()
 	cfg.Go.Dir = "example"
@@ -245,6 +287,7 @@ func TestOverlayKeyRespectsGoDir(t *testing.T) {
 }
 
 func TestGenerateAppliesConfiguredIcon(t *testing.T) {
+	testAppkitHome(t)
 	root := t.TempDir()
 	img := image.NewNRGBA(image.Rect(0, 0, 128, 128))
 	for y := 0; y < 128; y++ {
@@ -290,6 +333,214 @@ func TestGenerateAppliesConfiguredIcon(t *testing.T) {
 			if ic.Width != tc.size || ic.Height != tc.size {
 				t.Errorf("%s size = %dx%d, want %d", p, ic.Width, ic.Height, tc.size)
 			}
+		}
+	}
+}
+
+func TestFindSDKPrefersManagedHome(t *testing.T) {
+	appkitHome := testAppkitHome(t)
+	t.Setenv("ANDROID_HOME", "")
+	t.Setenv("ANDROID_SDK_ROOT", "")
+	t.Setenv("ANDROID_NDK_HOME", "")
+
+	sdk := filepath.Join(appkitHome, "sdk")
+	if err := os.MkdirAll(filepath.Join(sdk, "ndk", "29.0.14206865"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got, err := FindSDK()
+	if err != nil || got != sdk {
+		t.Fatalf("FindSDK = %q, %v; want managed %q", got, err, sdk)
+	}
+	ndk, err := FindNDK()
+	if err != nil || ndk != filepath.Join(sdk, "ndk", "29.0.14206865") {
+		t.Fatalf("FindNDK = %q, %v; want managed NDK", ndk, err)
+	}
+}
+
+func TestScaffoldPathStableAndPerProject(t *testing.T) {
+	testAppkitHome(t)
+	rootA := t.TempDir()
+	rootB := t.TempDir()
+	dirA1, err := ProjectScaffoldDir(rootA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dirA2, err := ProjectScaffoldDir(rootA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dirB, err := ProjectScaffoldDir(rootB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dirA1 != dirA2 {
+		t.Errorf("scaffold path not stable: %q != %q", dirA1, dirA2)
+	}
+	if dirA1 == dirB {
+		t.Errorf("distinct projects share scaffold dir %q", dirA1)
+	}
+}
+
+func TestGenerateReappliesSettings(t *testing.T) {
+	testAppkitHome(t)
+	root := t.TempDir()
+	cfg := Default()
+	cfg.AppID = "com.example.first"
+	cfg.Name = "First"
+	cfg.Version = "1.0.0"
+	cfg.Permissions = nil
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	proj, err := generate(cfg, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Change every setting that feeds the scaffold, then regenerate for the
+	// same project root: the existing scaffold must pick up all changes.
+	cfg.AppID = "com.example.second"
+	cfg.Name = "Second"
+	cfg.Version = "2.3.4"
+	cfg.VersionCode = 7
+	cfg.ABIs = []string{"arm64-v8a", "x86_64"}
+	cfg.Permissions = []string{"camera"}
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	proj2, err := generate(cfg, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if proj2.Dir != proj.Dir {
+		t.Fatalf("regenerate moved scaffold: %q -> %q", proj.Dir, proj2.Dir)
+	}
+	gradle, err := os.ReadFile(proj2.AppGradle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gs := string(gradle)
+	for _, want := range []string{
+		`applicationId = "com.example.second"`,
+		`versionName = "2.3.4"`,
+		"versionCode = 7",
+		"'arm64-v8a', 'x86_64'",
+	} {
+		if !strings.Contains(gs, want) {
+			t.Errorf("regenerated build.gradle missing %q\n%s", want, gs)
+		}
+	}
+	manifest, err := os.ReadFile(proj2.Manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(manifest), `android:name="android.permission.CAMERA"`) {
+		t.Errorf("regenerated manifest missing camera permission:\n%s", manifest)
+	}
+	stringsXML, err := os.ReadFile(proj2.StringsXML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(stringsXML), `<string name="app_name">Second</string>`) {
+		t.Errorf("regenerated strings.xml not updated: %s", stringsXML)
+	}
+	meta, err := os.ReadFile(filepath.Join(proj2.Dir, "project.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(meta), "com.example.second") {
+		t.Errorf("project.json not updated: %s", meta)
+	}
+}
+
+func TestScaffoldSyncRemovesStaleTemplateFiles(t *testing.T) {
+	testAppkitHome(t)
+	root := t.TempDir()
+	cfg := Default()
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	proj, err := generate(cfg, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a template file from an older appkit version that is no longer
+	// part of the embedded template: it must be removed on the next sync.
+	staleRel := "app/src/main/java/com/malivvan/appkit/OldHost.java"
+	stalePath := filepath.Join(proj.Dir, filepath.FromSlash(staleRel))
+	if err := os.WriteFile(stalePath, []byte("class OldHost {}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	manifestPath := filepath.Join(proj.Dir, templateManifestName)
+	data, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m templateManifest
+	if err := json.Unmarshal(data, &m); err != nil {
+		t.Fatal(err)
+	}
+	m.Files = append(m.Files, staleRel)
+	updated, _ := json.MarshalIndent(m, "", "  ")
+	if err := os.WriteFile(manifestPath, updated, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := generate(cfg, root); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(stalePath); !os.IsNotExist(err) {
+		t.Errorf("stale template file was not removed: %v", err)
+	}
+	// Files outside the template manifest (compiled libs, Gradle caches) stay.
+	libPath := filepath.Join(proj.Dir, "app", "src", "main", "jniLibs", "arm64-v8a", "libappkit.so")
+	if err := os.MkdirAll(filepath.Dir(libPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(libPath, []byte("elf"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := generate(cfg, root); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(libPath); err != nil {
+		t.Errorf("compiled native lib was removed by scaffold sync: %v", err)
+	}
+}
+
+func TestCleanKeepsScaffoldSources(t *testing.T) {
+	testAppkitHome(t)
+	root := t.TempDir()
+	cfg := Default()
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	proj, err := generate(cfg, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{
+		filepath.Join("app", "build", "outputs", "x.apk"),
+		filepath.Join(".gradle", "cache", "x"),
+	} {
+		p := filepath.Join(proj.Dir, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := Clean(root); err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{filepath.Join("app", "build"), ".gradle"} {
+		if _, err := os.Stat(filepath.Join(proj.Dir, rel)); !os.IsNotExist(err) {
+			t.Errorf("Clean left scaffold intermediate %s", rel)
+		}
+	}
+	for _, p := range []string{proj.AppGradle, proj.Manifest, filepath.Join(proj.Dir, "gradlew")} {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("Clean removed scaffold source %s: %v", p, err)
 		}
 	}
 }

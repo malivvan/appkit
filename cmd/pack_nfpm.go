@@ -457,8 +457,8 @@ falling back to android. --backend selects the Linux GTK runtime dependencies
 	f.BoolVar(&o.production, "production", true, "build a release APK (Android)")
 	f.StringVar(&o.abi, "abi", "", "comma-separated Android ABIs (default from config)")
 	f.BoolVar(&o.fat, "fat", false, "build arm64-v8a and x86_64 (fat APK)")
-	f.BoolVar(&o.generateOnly, "generate-only", false, "only render the Android Gradle project")
-	f.BoolVar(&o.compileOnly, "compile-only", false, "render and compile the Android libappkit.so")
+	f.BoolVar(&o.generateOnly, "generate-only", false, "only sync the Android scaffold in ~/.appkit")
+	f.BoolVar(&o.compileOnly, "compile-only", false, "sync the scaffold and compile the Android libappkit.so")
 	return cmd
 }
 
@@ -503,17 +503,17 @@ func runPack(o packOptions) error {
 		}
 		if o.generateOnly {
 			Section("appkit pack — " + Bold(cfg.Name))
-			Step("generating Android project")
+			Step("syncing Android scaffold")
 			proj, err := android.GenerateOnly(cfg, lc.root)
 			if err != nil {
 				return err
 			}
-			Success("generated " + Cyan(proj.Dir))
+			Success("synced " + Cyan(proj.Dir))
 			return nil
 		}
 		if o.compileOnly {
 			Section("appkit pack — " + Bold(cfg.Name))
-			Step("generating Android project")
+			Step("syncing Android scaffold")
 			proj, err := android.GenerateOnly(cfg, lc.root)
 			if err != nil {
 				return err

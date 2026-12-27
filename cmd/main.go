@@ -46,12 +46,15 @@ APK builds with the NDK and Gradle, and release packaging for Linux
 .app bundle).
 
 Typical flow:
-  appkit doctor --fix --yes    ensure the Android toolchain
+  appkit doctor --fix --yes    ensure the Android toolchain (~/.appkit)
   appkit init --scaffold       write appkit.yml + main.go + frontend/
   appkit perm add camera       choose Android permissions
   appkit build                 build a debug APK
   appkit run                   build, install and launch on a device
   appkit pack --format all     release APK + Linux/Windows/macOS packages
+
+The managed SDK/NDK and per-project Gradle/Java scaffolds live in ~/.appkit, so
+projects only carry appkit.yml, Go sources and frontend assets.
 
 Shell completion: run "appkit completion bash|zsh|fish|powershell".`,
 		Version:       version,

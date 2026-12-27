@@ -5,6 +5,7 @@
 package android
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"github.com/malivvan/appkit"
@@ -19,20 +20,109 @@ import (
 	"strings"
 )
 
-// Project is the materialized Gradle project locations.
+// Project is the materialized Gradle scaffold locations. The scaffold lives
+// persistently in ~/.appkit/projects/<project>-<hash>/, not in the app repo.
 type Project struct {
-	Dir        string // <root>/build/android
-	Overlay    string // <root>/build/android/overlay.json
-	GenMain    string // <root>/build/android/gen/main_android.gen.go
+	Dir        string // ~/.appkit/projects/<project>-<hash>
+	Overlay    string // scaffold/overlay.json
+	GenMain    string // scaffold/gen/main_android.gen.go
 	Manifest   string
 	AppGradle  string
 	StringsXML string
 }
 
-// generate renders the embedded Android template into build/android under
-// rootDir, substituting the config and permission-derived manifest blocks.
+const templateManifestName = ".appkit-template.json"
+
+// templateManifest records the template-owned files written into a scaffold so
+// re-rendering can delete files removed from the embedded template.
+type templateManifest struct {
+	Files []string `json:"files"`
+}
+
+// scaffoldMeta identifies which project a persistent scaffold belongs to.
+type scaffoldMeta struct {
+	Root  string `json:"root"`
+	AppID string `json:"app_id"`
+	Name  string `json:"name"`
+}
+
+// syncTemplateFiles writes the rendered template files into the scaffold. It
+// avoids rewriting files whose content is unchanged (so Gradle stays
+// incremental), fixes modes, and removes files that disappeared from the
+// template since the previous render.
+func syncTemplateFiles(projDir string, files map[string][]byte) error {
+	if err := os.MkdirAll(projDir, 0o755); err != nil {
+		return err
+	}
+	rels := make([]string, 0, len(files))
+	for rel := range files {
+		rels = append(rels, rel)
+	}
+	sort.Strings(rels)
+
+	current := make(map[string]bool, len(rels))
+	for _, rel := range rels {
+		current[rel] = true
+		dest := filepath.Join(projDir, filepath.FromSlash(rel))
+		mode := os.FileMode(0o644)
+		if filepath.Base(dest) == "gradlew" {
+			mode = 0o755
+		}
+		if err := writeIfChanged(dest, files[rel], mode); err != nil {
+			return err
+		}
+		if filepath.Base(dest) == "gradlew" {
+			_ = os.Chmod(dest, 0o755)
+		}
+	}
+
+	manifestPath := filepath.Join(projDir, templateManifestName)
+	var prev templateManifest
+	if data, err := os.ReadFile(manifestPath); err == nil {
+		_ = json.Unmarshal(data, &prev)
+	}
+	for _, rel := range prev.Files {
+		if rel == "" || current[rel] {
+			continue
+		}
+		dest := filepath.Join(projDir, filepath.FromSlash(rel))
+		// Never delete anything outside the scaffold directory.
+		if rp, err := filepath.Rel(projDir, dest); err != nil || rp == ".." || strings.HasPrefix(rp, ".."+string(filepath.Separator)) {
+			continue
+		}
+		_ = os.Remove(dest)
+	}
+
+	data, err := json.MarshalIndent(templateManifest{Files: rels}, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeIfChanged(manifestPath, append(data, '\n'), 0o644)
+}
+
+// writeIfChanged writes data to path with mode only when the content differs.
+func writeIfChanged(path string, data []byte, mode os.FileMode) error {
+	if existing, err := os.ReadFile(path); err == nil && bytes.Equal(existing, data) {
+		if info, err := os.Stat(path); err == nil && info.Mode().Perm() != mode {
+			return os.Chmod(path, mode)
+		}
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, mode)
+}
+
+// generate renders the embedded Android template into the project's persistent
+// scaffold under ~/.appkit, substituting the config and permission-derived
+// manifest blocks. It is called before every build step so project settings
+// and template updates are always applied to the existing scaffold.
 func generate(cfg *Config, rootDir string) (*Project, error) {
-	projDir := filepath.Join(rootDir, "build", "android")
+	projDir, err := ProjectScaffoldDir(rootDir)
+	if err != nil {
+		return nil, err
+	}
 	proj := &Project{
 		Dir:        projDir,
 		Overlay:    filepath.Join(projDir, "overlay.json"),
@@ -68,22 +158,22 @@ func generate(cfg *Config, rootDir string) (*Project, error) {
 		"{{FEATURES}}":       strings.TrimRight(featXML, "\n"),
 	}
 
+	// Render every template file in memory first, then sync the scaffold once.
+	files := map[string][]byte{}
 	var mainTemplate []byte
 	err = fs.WalkDir(templateFS, "template", func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
 		rel := strings.TrimPrefix(p, "template/")
-		if rel == "template" || rel == "" {
+		if rel == "template" || rel == "" || d.IsDir() {
 			return nil
-		}
-		if d.IsDir() {
-			return os.MkdirAll(filepath.Join(projDir, rel), 0o755)
 		}
 		data, err := templateFS.ReadFile(p)
 		if err != nil {
 			return err
 		}
+		rel = filepath.ToSlash(rel)
 		if rel == "main_android.go.tmpl" {
 			mainTemplate = data
 			return nil
@@ -92,44 +182,41 @@ func generate(cfg *Config, rootDir string) (*Project, error) {
 		case "app/build.gradle", "app/src/main/AndroidManifest.xml", "app/src/main/res/values/strings.xml":
 			data = substitute(string(data), repl)
 		}
-		dest := filepath.Join(projDir, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
-			return err
-		}
-		mode := os.FileMode(0o644)
-		if filepath.Base(dest) == "gradlew" {
-			mode = 0o755
-		}
-		if err := os.WriteFile(dest, data, mode); err != nil {
-			return err
-		}
-		// Ensure the wrapper stays executable even on a re-run.
-		if filepath.Base(dest) == "gradlew" {
-			_ = os.Chmod(dest, 0o755)
-		}
+		files[rel] = data
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	if err := applyAndroidIcon(cfg, rootDir, projDir); err != nil {
+
+	// Apply the configured launcher icon over the template's default mipmaps
+	// before syncing (so defaults are restored when the icon is removed).
+	iconFiles, err := androidIconFiles(cfg, rootDir)
+	if err != nil {
+		return nil, err
+	}
+	for rel, data := range iconFiles {
+		files[rel] = data
+	}
+
+	if err := syncTemplateFiles(projDir, files); err != nil {
 		return nil, err
 	}
 
 	// The overlay injects appkit.RegisterAndroidMain(main) into the user's
 	// main package without touching their repo.
-	if err := os.MkdirAll(filepath.Dir(proj.GenMain), 0o755); err != nil {
-		return nil, err
-	}
 	if len(mainTemplate) == 0 {
 		mainTemplate = []byte(defaultMainTemplate)
 	}
-	if err := os.WriteFile(proj.GenMain, mainTemplate, 0o644); err != nil {
+	if err := writeIfChanged(proj.GenMain, mainTemplate, 0o644); err != nil {
 		return nil, err
 	}
 	absRoot, err := filepath.Abs(rootDir)
 	if err != nil {
 		return nil, err
+	}
+	if resolved, err := filepath.EvalSymlinks(absRoot); err == nil {
+		absRoot = resolved
 	}
 	absGen, err := filepath.Abs(proj.GenMain)
 	if err != nil {
@@ -153,7 +240,16 @@ func generate(cfg *Config, rootDir string) (*Project, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(proj.Overlay, ovData, 0o644); err != nil {
+	if err := writeIfChanged(proj.Overlay, append(ovData, '\n'), 0o644); err != nil {
+		return nil, err
+	}
+
+	meta := scaffoldMeta{Root: absRoot, AppID: cfg.AppID, Name: cfg.Name}
+	metaData, err := json.MarshalIndent(meta, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	if err := writeIfChanged(filepath.Join(projDir, "project.json"), append(metaData, '\n'), 0o644); err != nil {
 		return nil, err
 	}
 	return proj, nil
@@ -201,8 +297,8 @@ func abiTarget(abi string) (ABIInfo, error) {
 	}
 }
 
-// FindSDK locates the Android SDK: $ANDROID_HOME, $ANDROID_SDK_ROOT, then the
-// per-OS default location.
+// FindSDK locates the Android SDK: $ANDROID_HOME, $ANDROID_SDK_ROOT, the
+// appkit-managed ~/.appkit/sdk, then the per-OS default location.
 func FindSDK() (string, error) {
 	for _, env := range []string{"ANDROID_HOME", "ANDROID_SDK_ROOT"} {
 		if v := strings.TrimSpace(os.Getenv(env)); v != "" {
@@ -210,6 +306,9 @@ func FindSDK() (string, error) {
 				return v, nil
 			}
 		}
+	}
+	if managed, err := ManagedSDKDir(); err == nil && dirExists(managed) {
+		return managed, nil
 	}
 	home, _ := os.UserHomeDir()
 	candidates := []string{}
@@ -224,7 +323,7 @@ func FindSDK() (string, error) {
 			return c, nil
 		}
 	}
-	return "", fmt.Errorf("android SDK not found (set ANDROID_HOME or install into ~/Android/Sdk); run `appkit doctor`")
+	return "", fmt.Errorf("android SDK not found (set ANDROID_HOME, run `appkit doctor --fix` to install into ~/.appkit/sdk, or install into ~/Android/Sdk)")
 }
 
 // FindNDK locates the Android NDK: $ANDROID_NDK_HOME, then the newest $SDK/ndk/*.
@@ -291,7 +390,9 @@ func dirExists(p string) bool {
 	return err == nil && info.IsDir()
 }
 
-// Compile builds the Go app as libappkit.so for each configured ABI.
+// Compile builds the Go app as libappkit.so for each configured ABI. It first
+// re-syncs the project scaffold so the build always uses the latest project
+// settings and embedded template.
 func Compile(cfg *Config, rootDir string) error {
 	ndk, err := FindNDK()
 	if err != nil {
@@ -302,9 +403,28 @@ func Compile(cfg *Config, rootDir string) error {
 	if !dirExists(bin) {
 		return fmt.Errorf("NDK toolchain not found at %s (host %s)", bin, hostTag())
 	}
-	projDir := filepath.Join(rootDir, "build", "android")
-	overlay := filepath.Join(projDir, "overlay.json")
+	proj, err := generate(cfg, rootDir)
+	if err != nil {
+		return err
+	}
+	projDir := proj.Dir
+	overlay := proj.Overlay
 	api := fmt.Sprintf("%d", cfg.MinSDK)
+
+	// Drop native libraries for ABIs that are no longer configured so stale
+	// .so files are never packaged.
+	jniRoot := filepath.Join(projDir, "app", "src", "main", "jniLibs")
+	if entries, err := os.ReadDir(jniRoot); err == nil {
+		keep := make(map[string]bool, len(cfg.ABIs))
+		for _, abi := range cfg.ABIs {
+			keep[abi] = true
+		}
+		for _, e := range entries {
+			if e.IsDir() && !keep[e.Name()] {
+				_ = os.RemoveAll(filepath.Join(jniRoot, e.Name()))
+			}
+		}
+	}
 
 	tags := buildTags(cfg)
 	for _, abi := range cfg.ABIs {
@@ -317,7 +437,7 @@ func Compile(cfg *Config, rootDir string) error {
 		if !fileExists(cc) {
 			return fmt.Errorf("NDK clang not found: %s", cc)
 		}
-		outDir := filepath.Join(projDir, "app", "src", "main", "jniLibs", abi)
+		outDir := filepath.Join(jniRoot, abi)
 		if err := os.MkdirAll(outDir, 0o755); err != nil {
 			return err
 		}
@@ -432,12 +552,17 @@ func GenerateOnly(cfg *Config, rootDir string) (*Project, error) {
 	return generate(cfg, rootDir)
 }
 
-// assemble runs the Gradle wrapper and copies the resulting APK.
+// assemble re-syncs the scaffold, runs the Gradle wrapper and copies the
+// resulting APK into the project's output directory.
 func assemble(cfg *Config, rootDir string, production bool) (string, error) {
 	if err := checkJava(); err != nil {
 		return "", err
 	}
-	projDir := filepath.Join(rootDir, "build", "android")
+	proj, err := generate(cfg, rootDir)
+	if err != nil {
+		return "", err
+	}
+	projDir := proj.Dir
 	gradlew := filepath.Join(projDir, "gradlew")
 	if !fileExists(gradlew) {
 		return "", fmt.Errorf("gradle wrapper missing at %s; run `appkit build` (generate step) first", gradlew)
@@ -518,13 +643,31 @@ func copyFile(src, dst string) error {
 	return out.Close()
 }
 
-// Clean removes generated build artifacts.
+// Clean removes build artifacts: bin/, any legacy project-local build/android
+// tree, and Gradle intermediates inside the project's persistent scaffold
+// (~/.appkit/projects/...). The scaffold itself stays in place for the next
+// build.
 func Clean(rootDir string) error {
 	for _, rel := range []string{
 		filepath.Join("build", "android"),
 		"bin",
 	} {
 		if err := os.RemoveAll(filepath.Join(rootDir, rel)); err != nil {
+			return err
+		}
+	}
+	dir, err := ProjectScaffoldDir(rootDir)
+	if err != nil {
+		return nil
+	}
+	for _, rel := range []string{
+		filepath.Join("app", "build"),
+		".gradle",
+		filepath.Join("app", "src", "main", "jniLibs"),
+		"gen",
+		"overlay.json",
+	} {
+		if err := os.RemoveAll(filepath.Join(dir, rel)); err != nil {
 			return err
 		}
 	}

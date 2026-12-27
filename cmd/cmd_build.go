@@ -25,8 +25,8 @@ func newBuildCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "build",
 		Short: "Build a debug or release Android APK",
-		Long: `Generate the Gradle project, compile the Go app to libappkit.so with the NDK,
-and assemble an APK.
+		Long: `Sync the per-project Gradle/Java scaffold in ~/.appkit with the current
+appkit.yml, compile the Go app to libappkit.so with the NDK, and assemble an APK.
 
 The debug build is the default; pass --production for a release APK (signed with
 APPKIT_KEYSTORE_* if set, otherwise the debug keystore).`,
@@ -42,8 +42,8 @@ APPKIT_KEYSTORE_* if set, otherwise the debug keystore).`,
 	f.BoolVar(&o.production, "production", false, "build a release APK")
 	f.StringVar(&o.abi, "abi", "", "comma-separated ABIs (default from config)")
 	f.BoolVar(&o.fat, "fat", false, "build arm64-v8a and x86_64 (fat APK)")
-	f.BoolVar(&o.generateOnly, "generate-only", false, "only render the Gradle project")
-	f.BoolVar(&o.compileOnly, "compile-only", false, "render and compile Go to libappkit.so, skip Gradle")
+	f.BoolVar(&o.generateOnly, "generate-only", false, "only sync the Android scaffold in ~/.appkit")
+	f.BoolVar(&o.compileOnly, "compile-only", false, "sync the scaffold and compile Go to libappkit.so, skip Gradle")
 	return cmd
 }
 
@@ -64,17 +64,17 @@ func runBuild(o buildOptions) error {
 	}
 	if o.generateOnly {
 		Section("appkit build — " + Bold(cfg.Name))
-		Step("generating Android project")
+		Step("syncing Android scaffold")
 		proj, err := android.GenerateOnly(cfg, lc.root)
 		if err != nil {
 			return err
 		}
-		Success("generated " + Cyan(proj.Dir))
+		Success("synced " + Cyan(proj.Dir))
 		return nil
 	}
 	if o.compileOnly {
 		Section("appkit build — " + Bold(cfg.Name))
-		Step("generating Android project")
+		Step("syncing Android scaffold")
 		proj, err := android.GenerateOnly(cfg, lc.root)
 		if err != nil {
 			return err
@@ -106,7 +106,7 @@ func buildWithUI(cfg *android.Config, production bool, rootDir string) (string, 
 		Dim("app"), Cyan(cfg.AppID),
 		Dim("abis"), Cyan(strings.Join(cfg.ABIs, ", ")),
 		Dim("mode"), mode)
-	Step("generating Android project")
+	Step("syncing Android scaffold")
 	if _, err := android.GenerateOnly(cfg, rootDir); err != nil {
 		return "", err
 	}

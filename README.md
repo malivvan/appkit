@@ -280,7 +280,27 @@ dir and the `package:` section. Permissions are data
 is generated at build time. Signed releases read `APPKIT_KEYSTORE_FILE`,
 `APPKIT_KEYSTORE_PASSWORD`, `APPKIT_KEY_ALIAS`, `APPKIT_KEY_PASSWORD`; without
 them release falls back to the debug keystore. `doctor --fix --yes` installs the
-SDK/NDK/JDK on CachyOS/Arch and Ubuntu/Debian and writes `~/.appkit/env`.
+SDK/NDK/JDK on CachyOS/Arch and Ubuntu/Debian; the appkit-managed SDK/NDK live in
+`~/.appkit/sdk` and `~/.appkit/env` is written for your shell.
+
+Everything appkit generates for Android lives in `~/.appkit` (override with
+`APPKIT_HOME`):
+
+```
+~/.appkit/env                         shell environment (ANDROID_HOME, NDK, PATH)
+~/.appkit/sdk/                        managed Android SDK + NDK
+~/.appkit/projects/<project>-<hash>/  persistent Gradle/Java scaffold per project
+```
+
+A project repository only carries `appkit.yml`, its Go sources and `frontend/`
+assets - never Java or Gradle files. The embedded Gradle/Java host template is
+rendered into the project's scaffold under `~/.appkit/projects/`, and the
+scaffold is re-synced with the current `appkit.yml` and embedded template before
+every build/compile/assemble step, so config changes, template fixes and appkit
+updates always reach the next build. The scaffold persists between builds for
+incremental Gradle caches; only the APK is copied back into `build.output_dir`.
+`appkit clean` removes `bin/` (plus any legacy project-local `build/android`)
+and Gradle intermediates while keeping the scaffold sources.
 
 Every command has built-in help (`appkit <command> --help`), a global `--config`
 flag, and shell completion via `appkit completion bash|zsh|fish|powershell`.

@@ -224,8 +224,11 @@ func runLogs(all bool) error {
 func newCleanCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "clean",
-		Short: "Remove build artifacts (build/android and bin/)",
-		Args:  cobra.NoArgs,
+		Short: "Remove build artifacts (bin/ and scaffold intermediates)",
+		Long: `Remove the output directory (bin/), any legacy project-local build/android
+tree, and Gradle intermediates inside the project's persistent scaffold. The
+scaffold in ~/.appkit is kept so the next build stays incremental.`,
+		Args: cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
 			lc, err := loadConfig(configPathFlag)
 			if err != nil {
@@ -234,7 +237,7 @@ func newCleanCmd() *cobra.Command {
 			if err := android.Clean(lc.root); err != nil {
 				return err
 			}
-			Success("cleaned " + Cyan("build/android") + " and " + Cyan("bin"))
+			Success("cleaned " + Cyan("bin") + " and Android scaffold build intermediates")
 			return nil
 		},
 	}

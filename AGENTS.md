@@ -91,9 +91,10 @@ the contract: follow it unless a change explicitly and deliberately rewrites it.
 - `lib_windows_{386,amd64,arm64}.go` - the architecture-specific `putBounds`
   FFI shim.
 - `android/` - the build-tool core: `appkit.yml` config (including the `package:`
-  section), Gradle project generation, NDK compile, Gradle assemble, toolchain
-  doctor/install, and the embedded Gradle/Java template (`android/template/`,
-  package `com.malivvan.appkit`).
+  section), `~/.appkit` home layout (`home.go`: managed SDK, per-project
+  scaffold dirs), Gradle scaffold generation/sync, NDK compile, Gradle assemble,
+  toolchain doctor/install, and the embedded Gradle/Java template
+  (`android/template/`, package `com.malivvan.appkit`).
 - `cmd/` - the build/packaging CLI, its **own Go module** (`cmd/go.mod`,
   `replace` to `..`), built on Cobra (`github.com/spf13/cobra`): `cmd/main.go`
   (root command + shared helpers), `cmd_init.go`, `cmd_perm.go`, `cmd_build.go`
@@ -124,6 +125,14 @@ the contract: follow it unless a change explicitly and deliberately rewrites it.
   (`github.com/malivvan/appkit/cmd`, `replace` to `..`), so the packaging
   dependencies (nFPM, winres) never leak into the appkit library module; nothing
   in the library imports `cmd/`.
+- **Android scaffolding and toolchain live in `~/.appkit`.** Projects carry only
+  `appkit.yml`, Go sources and frontend assets - never Java or Gradle files. The
+  embedded template is rendered into `~/.appkit/projects/<project>-<hash>/`
+  (override the root with `APPKIT_HOME`), keyed by the canonical project path,
+  and kept there persistently for incremental builds. Every build step
+  (generate/compile/assemble) re-syncs the scaffold from the current config and
+  embedded template first, so settings and template changes are always applied.
+  The managed SDK/NDK live in `~/.appkit/sdk` with shell env in `~/.appkit/env`.
 - **The binding surface is the API.** Do not add reflection-driven convenience
   (struct walking, method expansion, tags) - the kind-dispatch rule is the whole
   contract and keeps the JS bridge small and predictable.
