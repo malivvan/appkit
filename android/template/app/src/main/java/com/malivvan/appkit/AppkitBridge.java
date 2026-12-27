@@ -1585,17 +1585,19 @@ public class AppkitBridge {
         boolean doBattery = true;
         String title = "Appkit";
         String text = "Running in the background";
+        String payload = "{}";
         try {
             JSONObject o = new JSONObject(json == null || json.isEmpty() ? "{}" : json);
             doWake = o.optBoolean("wakeLock", true);
             doBattery = o.optBoolean("battery", true);
             title = o.optString("title", title);
             text = o.optString("text", text);
+            payload = new JSONObject().put("title", title).put("text", text).toString();
         } catch (Exception ignored) {
         }
         if (doBattery) requestIgnoreBatteryOptimization();
         if (doWake) acquireWakeLock(0);
-        startForegroundService(new JSONObject().put("title", title).put("text", text).toString());
+        startForegroundService(payload);
     }
 
     /** Execute an AccessibilityService global action (back/home/recents/etc.). */
