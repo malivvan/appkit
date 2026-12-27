@@ -44,12 +44,20 @@ android {
 
     buildTypes {
         release {
-            minifyEnabled = false
+            // Shrink the Java host and drop unused resources for a smaller APK;
+            // the stripped native library is the dominant size factor.
+            minifyEnabled = true
+            shrinkResources = true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             signingConfig = hasKeystore ? signingConfigs.release : signingConfigs.debug
         }
         debug {
             debuggable = true
+            packagingOptions {
+                // Keep Go symbols for debugging only; release strips them.
+                doNotStrip '*/arm64-v8a/libappkit.so'
+                doNotStrip '*/x86_64/libappkit.so'
+            }
         }
     }
 
@@ -70,9 +78,8 @@ android {
 
     // Packaging options
     packagingOptions {
-        // Don't strip Go symbols in debug builds
-        doNotStrip '*/arm64-v8a/libappkit.so'
-        doNotStrip '*/x86_64/libappkit.so'
+        // The Go library ships pre-stripped (go build -ldflags "-s -w"), so
+        // there is nothing to strip here; debug keeps symbols via buildTypes.
     }
 }
 

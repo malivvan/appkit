@@ -322,13 +322,20 @@ func Compile(cfg *Config, rootDir string) error {
 			return err
 		}
 		out := filepath.Join(outDir, "libappkit.so")
+		// Size/space-efficient native library: strip the Go symbol table and
+		// debug info, drop the build id for reproducibility, and trim paths so
+		// binaries stay identical across checkouts. A configured go.ldflags
+		// overrides these defaults.
+		ldflags := strings.TrimSpace(cfg.Go.Ldflags)
+		if ldflags == "" {
+			ldflags = "-s -w -buildid="
+		}
 		args := []string{
 			"build", "-buildmode=c-shared",
+			"-trimpath",
 			"-overlay", overlay,
 			"-tags", tags,
-		}
-		if cfg.Go.Ldflags != "" {
-			args = append(args, "-ldflags", cfg.Go.Ldflags)
+			"-ldflags", ldflags,
 		}
 		args = append(args, "-o", out, ".")
 
@@ -340,6 +347,8 @@ func Compile(cfg *Config, rootDir string) error {
 			"CGO_ENABLED=1",
 			"CC="+cc,
 			"CXX="+cxx,
+			"CGO_CFLAGS=-O2",
+			"CGO_CXXFLAGS=-O2",
 		)
 		if info.GOARM != "" {
 			env = append(env, "GOARM="+info.GOARM)

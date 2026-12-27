@@ -7,6 +7,13 @@
     native <methods>;
 }
 
-# Keep Appkit bridge classes
+# Keep Appkit bridge classes (also reachable from JavaScript)
 -keep class com.malivvan.appkit.AppkitBridge { *; }
 -keep class com.malivvan.appkit.AppkitJSBridge { *; }
+
+# Preserve @JavascriptInterface methods and the annotations R8 may drop.
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+-keepattributes Signature,InnerClasses,EnclosingMethod,*Annotation*
+
