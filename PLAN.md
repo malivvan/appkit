@@ -34,7 +34,8 @@
       `cmd/cmd_update.go` (`keygen/public/sign/verify/sign-dir`), tests.
 - [x] **Phase 1 — Updater module (`update/`)**: semver, verify, GitHub source,
       atomic replace/rollback, manager API, tests, Makefile targets.
-- [ ] **Phase 2 — Global shortcuts (`shortcut/`)**.
+- [x] **Phase 2 — Global shortcuts (`shortcut/`)**: purego port (macOS Carbon,
+      Windows RegisterHotKey, Linux/X11 XGrabKey, ErrUnsupported elsewhere) + tests.
 - [ ] **Phase 3 — Native menus (`menu/`)**.
 - [ ] **Phase 4 — Multi-window**.
 - [ ] **Phase 5 — README + Makefile + final verification**.
