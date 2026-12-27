@@ -794,6 +794,220 @@ Notes:
 - Android hosts a single fullscreen view; a second `App.Show` returns
   `ErrMultipleViews`.
 
+### Auto-update
+
+appkit ships a self-contained updater, `github.com/malivvan/appkit/update`, that
+checks GitHub Releases, compares semver, verifies an **ed25519** signature, and
+atomically replaces the running binary (with rollback). The library module stays
+free of `net/http`/`crypto/tls`: the HTTPS transport lives in the separate
+`update` module (the same pattern as `fcm/`), while signing uses `crypto/ed25519`
+via `appkit update`. The **private key never ships** - it lives in a GitHub
+repository secret, and the **public key** authenticates your app.
+
+#### 1. One-time key setup
+
+```sh
+# Generate an ed25519 keypair: prints the PUBLIC key (hex) and writes the
+# PRIVATE key seed (hex, mode 0600) to update-key.hex.
+appkit update keygen --out update-key.hex
+
+# Print the public key for an existing private key at any time:
+appkit update public --key update-key.hex
+```
+
+- Store the **private key** in the GitHub repository secret
+  `APPKIT_UPDATE_PRIVATE_KEY` (Settings → Secrets and variables → Actions).
+- Paste the **public key** into `appkit.yml`:
+
+```yaml
+update:
+  public_key: <64-hex-char public key from keygen>
+  repo: owner/repo          # GitHub Releases source
+  channel: stable           # stable (default) | beta (includes prereleases)
+```
+
+Do not commit `update-key.hex` (add it to `.gitignore`, or delete it after
+copying it into the secret).
+
+#### 2. Sign release binaries in CI
+
+Sign every desktop binary you attach to a GitHub release. The command writes
+`<binary>.sig` (the hex ed25519 signature of the binary bytes):
+
+```sh
+appkit update sign --file dist/myapp_linux_amd64        # -> myapp_linux_amd64.sig
+appkit update sign --file dist/myapp_windows_amd64.exe  # -> .exe.sig
+appkit update sign-dir --dir dist                       # sign a whole directory
+appkit update verify --file dist/myapp_linux_amd64 \
+  --sig dist/myapp_linux_amd64.sig --public <hex public key>
+```
+
+`--key FILE` overrides the key source; otherwise `APPKIT_UPDATE_PRIVATE_KEY` is
+read from the environment, so CI needs no key file. A typical tagged-release job
+in `.github/workflows/ci.yml` signs the artifacts and uploads the binaries with
+their `.sig` files:
+
+```yaml
+- name: Sign release binaries
+  env:
+    APPKIT_UPDATE_PRIVATE_KEY: ${{ secrets.APPKIT_UPDATE_PRIVATE_KEY }}
+  run: go run ./cmd update sign-dir --dir dist
+- uses: softprops/action-gh-release@v2
+  with:
+    files: |
+      dist/myapp_linux_amd64
+      dist/myapp_linux_amd64.sig
+      dist/myapp_darwin_universal
+      dist/myapp_darwin_universal.sig
+      dist/myapp_windows_amd64.exe
+      dist/myapp_windows_amd64.exe.sig
+```
+
+Asset names must match the updater's pattern - by default
+`{name}_{goos}_{goarch}` (plus `.exe` on Windows) - or override it with
+`update.asset` in `appkit.yml` / `update.Options.AssetPattern` (tokens:
+`{name}`, `{goos}`, `{goarch}`, `{version}`). Each release needs a matching
+`<asset>.sig` asset.
+
+#### 3. Use the updater at runtime
+
+```go
+//go:build !android
+
+import (
+	"context"
+	"log"
+	"os"
+
+	"github.com/malivvan/appkit/update"
+)
+
+// version is injected at build time: -ldflags "-X main.version=1.2.3"
+var version = "0.0.0"
+
+func checkForUpdate(pubKeyHex string) {
+	pub, err := update.DecodePublicKey(pubKeyHex)
+	if err != nil {
+		log.Printf("update: %v", err)
+		return
+	}
+	m := update.New(update.Options{
+		PublicKey: pub,
+		Repo:      "owner/repo",
+		Current:   version,
+		Name:      "myapp", // asset name prefix, e.g. myapp_linux_amd64
+		Channel:   "stable",
+	})
+	rel, err := m.Check(context.Background())
+	if err != nil {
+		log.Printf("update check: %v", err)
+		return
+	}
+	if rel == nil {
+		return // already up to date
+	}
+	if err := m.ApplyAndRestart(context.Background(), rel); err != nil {
+		log.Printf("update apply: %v", err)
+		return
+	}
+	os.Exit(0) // the new binary has been launched
+}
+```
+
+`Check` returns the newest release newer than `Current` that carries assets for
+this platform (or `nil` when up to date). `Manager.Apply` downloads the binary
+and its `.sig`, verifies the ed25519 signature (and optional SHA-256), then
+atomically replaces the install path while keeping the previous binary as
+`<exe>.old`. `Manager.Rollback` restores `<exe>.old`; `Manager.ApplyAndRestart`
+also launches the new binary with the current arguments. Inject the running
+version with `-ldflags "-X main.version=..."` (the CLI's own `version` variable
+uses the same pattern).
+
+#### Security model and caveats
+
+- **ed25519 trust root.** The signature covers the exact binary bytes; the
+  private key only ever lives in CI. An invalid signature never replaces the
+  binary.
+- **Separate module.** The library module never imports `net/http`/`crypto/tls`
+  (`make check-imports` stays green); only `github.com/malivvan/appkit/update`
+  (its own Go module) does.
+- **Atomic replace + rollback.** Unix replaces via same-directory rename;
+  Windows renames the running `.exe` aside then moves the new one in; `<exe>.old`
+  is kept for `Rollback`.
+- **macOS `.app` bundles.** Replacing the binary inside a signed/notarized `.app`
+  breaks its signature - re-sign/notarize after updating, or ship raw binaries.
+- **GitHub rate limits / private repos.** Set `GITHUB_TOKEN` (or
+  `update.Source{Token: ...}`) for authenticated API access.
+- **No telemetry or silent network.** `Check`/`Apply` run only when you call
+  them.
+
+### Global shortcuts
+
+`github.com/malivvan/appkit/shortcut` registers system-wide hotkeys. It is purego
+(no cgo); the native behaviour is ported from `golang.design/x/hotkey` rather
+than depending on it (that package uses cgo on macOS/Linux).
+
+```go
+import "github.com/malivvan/appkit/shortcut"
+
+unreg, err := shortcut.Register(shortcut.Hotkey{
+	Mods: []shortcut.Modifier{shortcut.ModCtrl, shortcut.ModShift},
+	Key:  shortcut.KeyF10,
+}, func() {
+	// Runs on the shortcut pump goroutine / main run loop; re-enter the UI
+	// with view.Window(...) or the goroutine-safe View methods.
+	_ = view.Emit("app:hotkey", "F10")
+})
+if err != nil {
+	// errors.Is(err, shortcut.ErrUnsupported) on Wayland/BSD;
+	// macOS returns an error until Accessibility/Input Monitoring is granted.
+}
+defer unreg()
+```
+
+- **macOS:** Carbon `RegisterEventHotKey`; requires the Accessibility / Input
+  Monitoring permission (a clear error is returned when registration fails).
+- **Windows:** `RegisterHotKey` on a locked OS thread with a `WM_HOTKEY`
+  message pump.
+- **Linux:** X11 `XGrabKey`. **Wayland** and the BSDs return
+  `shortcut.ErrUnsupported`.
+- Handlers run off the appkit UI thread on Windows/Linux (a dedicated pump
+  goroutine) and on the main run loop on macOS; use `View.Window` or the
+  goroutine-safe `View` methods to touch UI.
+
+### Native menus
+
+`github.com/malivvan/appkit/menu` installs native application menus. It is purego
+(no cgo); ported from `glaze/menu`. The item model mirrors `tray.Item`.
+
+```go
+import "github.com/malivvan/appkit/menu"
+
+items := []menu.Item{
+	{Label: "File", Submenu: []menu.Item{
+		{Label: "New", Key: "Ctrl+N", OnClick: func() { /* ... */ }},
+		{Separator: true},
+		{Label: "Quit", Key: "Cmd+Q", OnClick: app.Quit},
+	}},
+	{Label: "View", Submenu: []menu.Item{
+		{Label: "Dark mode", Checked: true, OnClick: toggleDark},
+	}},
+}
+_ = menu.Set("app", items) // macOS: global menu bar
+defer menu.Remove()
+```
+
+- **macOS:** builds `NSMenu`/`NSMenuItem` and installs the global menu bar
+  (`NSApplication.mainMenu`). Accelerators map to `keyEquivalent` (single
+  characters) and modifier masks.
+- **Windows:** a menu bar is per-window. Use `menu.Attach(hwnd, items)` with the
+  `HWND` from `View.Window(func(wnd unsafe.Pointer) { ... })`; it is only visible
+  on an OS-framed window (`View.Frame = true`). Clicks dispatch via a
+  window-proc `WM_COMMAND` subclass; accelerator text is shown but not wired
+  into an accelerator table.
+- **Linux/BSD/Android:** `Set`/`Attach` return `menu.ErrUnsupported` - use
+  `App.Tray` menus plus an in-page menu bar.
+
 ## Android
 
 ### How Android apps run
@@ -1134,6 +1348,10 @@ the global `--config path` flag.
 
 # Desktop and Android release packages
 ./appkit pack --format all --output dist
+
+# Sign desktop releases for auto-update (see Auto-update below)
+./appkit update keygen --out update-key.hex
+./appkit update sign --file dist/myapp_linux_amd64
 ```
 
 | Command | Purpose / notable flags |
@@ -1148,6 +1366,7 @@ the global `--config path` flag.
 | `clean` | Remove `bin/`, legacy `build/android`, and Gradle intermediates in the scaffold. |
 | `doctor` | Check/fix Go, JDK 17+, SDK, NDK, adb, emulator, udev rules; `--fix`, `--yes`, `--json`, `--udev`, `--compile-sdk`, `--ndk-version`. |
 | `pack` | Build release packages; see [Release packages](#release-packages). |
+| `update keygen\|public\|sign\|verify\|sign-dir` | Ed25519 keys and release signing for auto-update; see [Auto-update](#auto-update). |
 | `version` | Print the CLI version. |
 
 Shell completion is available via `appkit completion bash|zsh|fish|powershell`.
@@ -1184,6 +1403,12 @@ keystore:                          # optional; env vars take precedence
 
 push:                              # opt-in Firebase Cloud Messaging
   fcm: false                       # adds firebase-messaging + AppkitPushService
+
+update:                            # opt-in auto-update (ed25519-signed GitHub Releases)
+  public_key: ""                   # 64-hex ed25519 public key from `appkit update keygen`
+  repo: ""                         # owner/repo for GitHub Releases
+  channel: stable                  # stable or beta (include prereleases)
+  asset: ""                        # optional asset-name pattern: {name}_{goos}_{goarch}
 
 package:                           # used by `appkit pack` (optional)
   name: my-app
@@ -1376,7 +1601,8 @@ cross-build matrix, the Android tooling build, the `cmd` module checks, and the
 JS-parsing check (requires Node). Other useful targets: `make test-short`,
 `make cross`, `make cross-bsd`, `make cross-android`, `make demo-apk`,
 `make demo-pack`, `make bench`, `make cmd-build`, `make cmd-vet`,
-`make cmd-test`. See [`bench/STARTUP.md`](bench/STARTUP.md) and
+`make cmd-test`, `make fcm-build`, `make fcm-test`, `make update-build`,
+`make update-test`. See [`bench/STARTUP.md`](bench/STARTUP.md) and
 [`bench/MEMORY.md`](bench/MEMORY.md) for the manual startup and memory
 procedures.
 

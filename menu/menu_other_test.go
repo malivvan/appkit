@@ -18,7 +18,8 @@ func TestUnsupportedPlatform(t *testing.T) {
 	if err := Set("test", items); !errors.Is(err, ErrUnsupported) {
 		t.Fatalf("Set error = %v, want ErrUnsupported", err)
 	}
-	if err := Attach(unsafe.Pointer(uintptr(1)), items); !errors.Is(err, ErrUnsupported) {
+	var dummy byte
+	if err := Attach(unsafe.Pointer(&dummy), items); !errors.Is(err, ErrUnsupported) {
 		t.Fatalf("Attach error = %v, want ErrUnsupported", err)
 	}
 	Remove() // must not panic

@@ -40,7 +40,9 @@
       Win32 menu, ErrUnsupported elsewhere) + tests.
 - [x] **Phase 4 — Multi-window**: reviewed (already supported per-window on all
       desktop backends), added a demo selftest + secondary view, README docs.
-- [ ] **Phase 5 — README + Makefile + final verification**.
+- [x] **Phase 5 — README + Makefile + final verification**: Auto-update /
+      shortcuts / menus / multi-window docs, config reference, CLI table,
+      Makefile targets, full verification.
 - [ ] **Final review**: verify against plan, fix gaps/bugs, final commit.
 
 ---
