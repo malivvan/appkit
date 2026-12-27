@@ -3,6 +3,7 @@ package android
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -44,6 +45,9 @@ func TestFindSDKNDKAndJavaBranches(t *testing.T) {
 	// Home default candidate.
 	t.Setenv("APPKIT_HOME", filepath.Join(home, "empty-appkit"))
 	fallback := filepath.Join(home, "Android", "Sdk")
+	if runtime.GOOS == "darwin" {
+		fallback = filepath.Join(home, "Library", "Android", "sdk")
+	}
 	if err := os.MkdirAll(fallback, 0o755); err != nil {
 		t.Fatal(err)
 	}

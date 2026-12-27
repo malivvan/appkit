@@ -79,7 +79,7 @@ func TestRegisterLinuxStubbedPaths(t *testing.T) {
 		return 0
 	})
 	stubVar(t, &xNextEvent, func(display, event uintptr) int32 {
-		ev := (*xKeyEvent)(unsafe.Pointer(event))
+		ev := (*xKeyEvent)(eventPtr(event))
 		*ev = xKeyEvent{Type: xKeyPress, Keycode: 3, State: xControlMask}
 		return 0
 	})
@@ -104,4 +104,8 @@ func TestRegisterLinuxStubbedPaths(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("unregister did not clean up the X display")
 	}
+}
+
+func eventPtr(u uintptr) unsafe.Pointer {
+	return *(*unsafe.Pointer)(unsafe.Pointer(&u))
 }

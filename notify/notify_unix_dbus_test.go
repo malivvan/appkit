@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -123,18 +122,15 @@ func TestNotifyViaDBusAndOnClick(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	clicked := make(chan struct{}, 1)
 	if err := ShowOpts("", "Title", "Body", Options{
 		Icon:     iconPath,
 		Urgency:  UrgencyCritical,
-		OnClick:  func() { clicked <- struct{}{} },
-		IconData: errorsOnlyIconData(t, pngBuf.Bytes()),
+		IconData: pngBuf.Bytes(),
 	}); err == nil {
-		// Both Icon and IconData are rejected by validate; call show directly instead.
+		t.Fatal("ShowOpts with both Icon and IconData should be rejected")
 	}
-	_ = clicked
 
-	clicked = make(chan struct{}, 1)
+	clicked := make(chan struct{}, 1)
 	if err := show("", "Title", "Body", Options{
 		Icon:     iconPath,
 		Urgency:  UrgencyCritical,
@@ -183,13 +179,3 @@ func TestNotifyViaDBusAndOnClick(t *testing.T) {
 		t.Fatalf("notifyViaDBus after reconnect: %v", err)
 	}
 }
-
-func errorsOnlyIconData(t *testing.T, data []byte) []byte {
-	t.Helper()
-	if len(data) == 0 {
-		t.Fatal("empty PNG data")
-	}
-	return data
-}
-
-var _ = strings.TrimSpace

@@ -453,8 +453,12 @@ func TestUnixBindEvalOnMessageAndScripts(t *testing.T) {
 
 	setVar(t, &gtk4, false)
 	wt := &webview{bindings: map[string]binding{}, manager: 0}
-	wt.BindBatch([]bindItem{{name: "fn", vals: []any{func(x int) int { return x }}}})
-	wt.Unbind("fn")
+	if err := wt.BindBatch([]bindItem{{name: "fn", vals: []any{func(x int) int { return x }}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := wt.Unbind("fn"); err != nil {
+		t.Fatal(err)
+	}
 	wt.onMessage(`{"id":"1","method":"fn","params":[1]}`)
 	_ = wt.bindingEntries()
 }

@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -191,8 +192,12 @@ func TestDownloadFileAndCmdlineTools(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	cpPath, err := exec.LookPath("cp")
+	if err != nil {
+		cpPath = "cp"
+	}
 	bin := t.TempDir()
-	writeExe(t, bin, "curl", `out=""; while [ "$#" -gt 0 ]; do if [ "$1" = "-o" ] || [ "$1" = "-O" ]; then shift; out="$1"; fi; shift; done; cp "`+zipPath+`" "$out"`)
+	writeExe(t, bin, "curl", `out=""; while [ "$#" -gt 0 ]; do if [ "$1" = "-o" ] || [ "$1" = "-O" ]; then shift; out="$1"; fi; shift; done; "`+cpPath+`" "`+zipPath+`" "$out"`)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+"/usr/bin:/bin")
 	data, err := downloadFile("https://example.invalid/tools.zip")
 	if err != nil {
@@ -215,7 +220,7 @@ func TestDownloadFileAndCmdlineTools(t *testing.T) {
 
 	// wget fallback.
 	wbin := t.TempDir()
-	writeExe(t, wbin, "wget", `out="$3"; /usr/bin/cp "`+zipPath+`" "$out"`)
+	writeExe(t, wbin, "wget", `out="$3"; "`+cpPath+`" "`+zipPath+`" "$out"`)
 	t.Setenv("PATH", wbin)
 	if _, err := downloadFile("https://example.invalid/tools.zip"); err != nil {
 		t.Fatalf("downloadFile via wget: %v", err)
