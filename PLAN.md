@@ -32,7 +32,8 @@
 
 - [x] **Phase 0 — Config + CLI signing**: `UpdateConfig` in `android/config.go`,
       `cmd/cmd_update.go` (`keygen/public/sign/verify/sign-dir`), tests.
-- [ ] **Phase 1 — Updater module (`update/`)**.
+- [x] **Phase 1 — Updater module (`update/`)**: semver, verify, GitHub source,
+      atomic replace/rollback, manager API, tests, Makefile targets.
 - [ ] **Phase 2 — Global shortcuts (`shortcut/`)**.
 - [ ] **Phase 3 — Native menus (`menu/`)**.
 - [ ] **Phase 4 — Multi-window**.

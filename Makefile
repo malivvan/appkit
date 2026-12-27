@@ -1,4 +1,4 @@
-.PHONY: all build vet test test-short cover bench lint lint-bsd cross cross-bsd cross-android dist js-check check-imports fmt tidy demo demo-apk demo-pack clean cmd-build cmd-vet cmd-test cmd-lint fcm-build fcm-test
+.PHONY: all build vet test test-short cover bench lint lint-bsd cross cross-bsd cross-android dist js-check check-imports fmt tidy demo demo-apk demo-pack clean cmd-build cmd-vet cmd-test cmd-lint fcm-build fcm-test update-build update-test
 
 all: build vet test check-imports cross cross-android js-check cmd-build cmd-vet cmd-test
 
@@ -49,6 +49,14 @@ fcm-build:
 
 fcm-test:
 	cd fcm && go test ./...
+
+# The ./update auto-updater is its own Go module (update/go.mod) because it needs
+# net/http/crypto/tls for the GitHub Releases transport, which the library forbids.
+update-build:
+	cd update && go build ./...
+
+update-test:
+	cd update && go test ./...
 
 cross: cross-bsd
 	GOOS=windows GOARCH=amd64 go build ./...
