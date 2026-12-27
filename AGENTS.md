@@ -71,6 +71,11 @@ the contract: follow it unless a change explicitly and deliberately rewrites it.
   open/reveal, single-instance transport (Windows), autostart backend.
 - `bind_core.go` - binding model, reflection wrapper, batch planning, serial call
   queue, `webview.Bind`.
+- `app_security.go` - the opt-in security model: `App.Security` (CSP,
+  default-deny capabilities, allowed origins, engine version floor), per-view
+  policy resolution, navigation decisions and bridge revocation.
+- `bind_guard.go` - declared argument scopes (`RegisterScope`) and path/URL
+  capability glob matching for binding arguments.
 - `bind_bridge.go` - the generated JS bridge (init/bind/unbind scripts, JSON
   helpers). `//go:build !js`.
 - `bind_events.go` - the page-side pub/sub bridge and `View.On`/`Off`/`Emit`.
@@ -160,6 +165,12 @@ the contract: follow it unless a change explicitly and deliberately rewrites it.
 - **The binding surface is the API.** Do not add reflection-driven convenience
   (struct walking, method expansion, tags) - the kind-dispatch rule is the whole
   contract and keeps the JS bridge small and predictable.
+- **Security is opt-in and layered.** `App.Security` zero value keeps the
+  original permissive behaviour; `Strict` enables default-deny per-view
+  capabilities, the native navigation/origin policy, declared argument scopes
+  and the per-view bridge session token. CSP is separate and enabled by setting
+  `Security.CSP`. Argument scopes are declared via `RegisterScope`, never
+  inferred by reflection.
 
 ## Platform backends
 

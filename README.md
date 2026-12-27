@@ -173,6 +173,72 @@ Electron's `-webkit-app-region` alias is accepted), tracked live through
 scrolling, resizing, and DOM changes. Double-clicking a drag region toggles
 maximize. `State` controls resizability; `StateFixed` disables edge resizing.
 
+## Security
+
+`App.Security` is an opt-in hardening surface. Its zero value preserves the
+original permissive behaviour (every `App.Bind` entry available to every view,
+no CSP, no navigation policy); set `Strict: true` to enable the default-deny
+model. Existing apps and tests are unaffected until they opt in.
+
+```go
+app := &appkit.App{Name: "My App", FS: assets}
+app.Security = appkit.Security{
+    Strict: true,
+    CSP: "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
+        "connect-src 'self'; object-src 'none'; base-uri 'self'",
+    DevCSP: "",                       // replaces CSP while App.Debug is on
+    AllowedOrigins: []string{"https://docs.example.com"},
+    MinWebViewVersion: "120.0.0",
+    Capabilities: []appkit.Capability{{
+        Windows: []string{"main"},    // glob-match View.Label
+        Permissions: []appkit.PermissionGrant{
+            {Identifier: "app.echo"},
+            {Identifier: "fs.read", Allow: []appkit.ScopeGlob{"$APPCONFIG/**"}},
+            {Identifier: "events"},   // the events bridge itself
+        },
+    }},
+}
+view := &appkit.View{Label: "main", URL: "app://", Bind: bindings}
+```
+
+- **Capabilities are default-deny** (`Strict`). A view whose label matches no
+  capability has no bindings and no events bridge; bindings the capability does
+  not grant are never installed in that view. `Identifier` is a dotted binding
+  name, `"*"` for all bindings, or `"events"` for the pub/sub bridge. Invalid
+  capability config fails `App.Show`.
+- **Navigation/origin policy.** In strict mode the native navigation handler
+  (WebKitGTK `decide-policy`, WKWebView `WKNavigationDelegate`, WebView2
+  `AddNavigationStarting`, Android `shouldOverrideUrlLoading`) allows only the
+  view's own content origin in place. `AllowedOrigins` are cancelled in the view
+  and opened in the system browser; any other origin (including `javascript:`
+  and `data:` top-level navigations) is cancelled and revokes the view's bridge.
+- **CSP.** When configured, the policy is sent as a `Content-Security-Policy`
+  header on the loopback server (macOS / `App.HTTP`), the WebView2 scheme
+  handler and the Android asset loader; WebKitGTK's `app://` scheme cannot carry
+  response headers, so it is injected as a `<meta>` CSP at document start
+  (enforcing every directive except `frame-ancestors`, `report-uri`, `sandbox`).
+  appkit's own bridge/events scripts are native user scripts and are not
+  affected by page CSP.
+- **Argument scopes.** `RegisterScope("fs.read", []int{0}, nil)` declares which
+  arguments of a binding are path-shaped or URL-shaped; strict views check them
+  against the capability's `Allow`/`Deny` globs before the handler runs (Deny
+  wins; an empty Allow with a non-empty Deny means "everything except Deny").
+  Path globs support `$APPCONFIG`, `$APPLOCALDATA`, `$APPDATA`, `$APPCACHE`,
+  `$HOME`, `$TMP`, `*` and `**`; URL globs are `scheme://host[:port]/path`.
+  Scope checks validate the declared argument; handlers remain responsible for
+  resolving symlinks and enforcing final filesystem policy.
+- **Session token.** Strict views embed a random per-view token in the injected
+  bridge init script (`window.__appkit_session__`); every bridge call carries
+  it and stale/foreign contexts are rejected. Android additionally verifies the
+  top-level document origin in Java and detaches/re-attaches the JS interface
+  around navigation.
+- **Engine version floor.** `MinWebViewVersion` is enforced on Windows (WebView2
+  registry version) and Android (installed WebView package); Linux and macOS are
+  OS-managed and skip the check.
+- **Deliberately out of scope:** iframe-based payload isolation/encryption,
+  automatic CSP nonce/hash generation for arbitrary bundles, and OS sandboxing.
+  Same-origin subframes are treated as trusted app content.
+
 ## Desktop services
 
 | Service         | API                                                                                                                                     |

@@ -1,22 +1,91 @@
-# PLAN — Retrofitting a Tauri v2-style security model onto appkit
+# PLAN — Retrofitting a layered security model onto appkit
 
-> Status: plan only. No code is changed by this document.
-> Audience: a Reasonix agent (deepseek-flash) that will implement the work in later
-> turns. Every section names the concrete files, functions and acceptance tests so
-> the work can be executed without re-deriving the architecture.
+> Status: implemented. Phases 1–6 are in the tree; implementation notes and the
+> deliberate deviations are recorded below.
+> Audience: a Reasonix agent (deepseek-flash) maintaining the work. Every section
+> names the concrete files, functions and acceptance tests.
+
+## 0.1 Progress tracker
+
+- [x] Phase 1 — Production CSP (config + per-backend emission + demo baseline)
+- [x] Phase 2 — Native navigation & origin enforcement (all backends, bridge revocation)
+- [x] Phase 3 — Default-deny capability layer (per-window labels, events gating)
+- [x] Phase 4 — Declared argument scope validation (path/URL globs)
+- [x] Phase 5 — Bridge transport hardening (per-view session token, Android origin gating)
+- [x] Phase 6 — Operational hardening (engine version floors, regression tests, docs)
+
+### Implementation notes and deliberate deviations
+
+- **Config surface.** `App.Security` (`Strict`, `CSP`, `DevCSP`, `AllowedOrigins`,
+  `Capabilities`, `MinWebViewVersion`) is snapshotted in `appSetup`.
+  `View.Label` names the view for capability matching (default `view-N`).
+  `app_security.go` holds the policy/resolution logic and shared `webview`
+  helpers; `bind_guard.go` holds `RegisterScope` and the scope glob matcher.
+  All security enforcement is gated behind `Strict` (or a non-empty `CSP`), so
+  the zero value keeps the original permissive behaviour.
+- **CSP.** Loopback (`app_loopback.go`), WebView2
+  (`lib_windows.go serveWindowsScheme`), and Android
+  (`AppkitPathHandler.java`) emit a `Content-Security-Policy` header. WebKitGTK
+  custom-scheme responses cannot carry headers, so `lib_unix.go` injects a
+  document-start `<meta>` CSP via the existing user-script path (documented
+  meta-CSP limitation: no `frame-ancestors`/`report-uri`/`sandbox`). WKWebView
+  uses loopback in normal operation and also emits the header on its scheme
+  handler as a fallback.
+- **Navigation policy.** Native hooks are WebKitGTK `decide-policy`,
+  `WKNavigationDelegate` `webView:decidePolicyForNavigationAction:decisionHandler:`
+  (new `AppkitNavigationDelegate` class), WebView2 `AddNavigationStarting`
+  (`ICoreWebView2NavigationStartingEventArgs`), and Android
+  `shouldOverrideUrlLoading` backed by `nativeHandleNavigation`. Disallowed
+  navigations cancel and revoke the bridge (`webview.revokeBridge`), which
+  clears bindings and Go-side event subscriptions and sets `bridgeOn=false`.
+  `AllowedOrigins` are opened with `openExternalURL` and cancelled without
+  revocation. `javascript:`/`data:` top-level navigation cancels and revokes.
+  Android's Java bridge additionally checks the top-level document origin
+  (`AppkitBridge.isOriginAllowed`) on every `@JavascriptInterface` call and
+  detaches/re-attaches `__appkitbridge__` around disallowed navigation.
+- **Capabilities.** Capability grants filter `App.Bind`/`View.Bind` in
+  `applyBindings`; disallowed bindings are never installed. Live `BindBatch`
+  calls reject disallowed names via `authorizeBind`. The events bridge is gated
+  by an `"events"` grant (or `"*"`); `"*"` grants every binding.
+- **Scopes.** `RegisterScope(name, pathArgs, urlArgs)` declares path/URL
+  arguments; strict views validate them in `onMessage` before dispatch.
+  `$APPCONFIG`/`$APPLOCALDATA`/`$APPDATA` resolve to the app config dir,
+  `$APPCACHE` to the app cache dir, plus `$HOME` and `$TMP`. Argument validation
+  covers the declared string; handlers remain responsible for symlink/TOCTOU
+  resolution.
+- **Session token.** A random per-view token is embedded as
+  `window.__appkit_session__` in the bridge init script and sent as `session` on
+  every bridge call; `onMessage` rejects mismatches. Deviation: the token is
+  generated per view and is not rotated on every in-app navigation, because
+  foreign navigations revoke the bridge outright and the token is embedded in
+  the document-start script registered with the engine.
+- **Engine version floor.** `MinWebViewVersion` is enforced on Windows (WebView2
+  registry `EBWebView` version) and Android (`WebView.getCurrentWebViewPackage`
+  through `nativeGetWebViewVersion`/`getWebViewVersion`); Linux and macOS report
+  no cheap engine version and skip the check.
+- **Out of scope (unchanged from §9):** iframe isolation/payload encryption,
+  automatic CSP nonce/hash generation, cross-origin iframe sandboxing, OS-level
+  sandboxing. Same-origin subframes remain trusted app content.
+- **Verification.** Unit tests cover validation, capability matching/filtering,
+  revocation, navigation decisions, scope globs and checks, CSP header/meta
+  emission, session handling, version comparison, and the rendered Android
+  template hooks. The demo opts into `Strict: true`, a baseline CSP, and an
+  explicit capability grant list under label `main`.
+
+---
 
 ## 0. What this document is, and what it is not
 
 This is a **phased retrofit plan** for bringing the mechanism-level security
-posture of Tauri v2 (default-deny IPC ACL, capability scoping, native-layer
+posture of the reference security model (default-deny IPC ACL, capability scoping, native-layer
 origin enforcement, production CSP, bridge hardening, operational verification)
 to **appkit**, the Go WebView package in this repository.
 
-It is deliberately scoped to **reasonable wins**. appkit already shares Tauri's
+It is deliberately scoped to **reasonable wins**. appkit already shares the model's
 single most important architectural bet — it runs the **operating system's
 WebView** (WKWebView / WebView2 / WebKitGTK / Android System WebView) through
 `purego`, never a bundled engine — so that part of the model needs no work.
-Several other Tauri controls also already exist here in a different shape and
+Several other controls in that model also already exist here in a different shape and
 must be preserved, not rewritten. The plan therefore:
 
 - **Takes the wins**: production CSP, native navigation/origin policy,
@@ -27,7 +96,7 @@ must be preserved, not rewritten. The plan therefore:
   the declarative `App`/`View` config model, the uniform `app://` origin, the
   per-platform engines. These are load-bearing contracts in `AGENTS.md` and are
   treated as fixed.
-- **Defers (explicitly)**: Tauri's iframe isolation pattern with an AES-GCM
+- **Defers (explicitly)**: the iframe isolation pattern with an AES-GCM
   payload hook, automatic CSP hash generation for arbitrary user bundles, and
   OS-level sandboxing. Rationale for each deferral is in §9.
 
@@ -44,7 +113,7 @@ already true, so no control is re-implemented or silently broken.
 
 ### 1.1 What appkit already does right (keep intact)
 
-| appkit mechanism | Where | Tauri-equivalent idea it already covers |
+| appkit mechanism | Where | Model-equivalent idea it already covers |
 |---|---|---|
 | System WebView via `purego`, no cgo on desktop | `lib_{unix,darwin,windows}.go` | "System WebView over bundled engine" — patching velocity |
 | Uniform `app://` custom scheme, registered as secure | `app_content.go` (`schemeName = "app"`), `lib_unix.go registerSchemes` | secure, isolated origin |
@@ -56,9 +125,9 @@ already true, so no control is re-implemented or silently broken.
 | Android `setAllowFileAccess(false)` / `setAllowContentAccess(false)` | `MainActivity.java` | file/content access hardening |
 | Release binaries already `-ldflags "-s -w"` | `Makefile`, `.github/workflows/ci.yml`, `android/build.go` | stripped release builds |
 
-### 1.2 The gaps this plan closes (mapped to Tauri's four layers)
+### 1.2 The gaps this plan closes (mapped to the four trust layers)
 
-| Tauri layer / control | appkit gap | Phase |
+| Reference layer / control | appkit gap | Phase |
 |---|---|---|
 | **L1** CSP | No CSP anywhere. No response header, no `<meta>`, no `App` config | 1 |
 | **L1→L2** native origin/navigation enforcement | A view can navigate to `https://evil.example` and **keep its full bridge**. No `decide-policy` (GTK), no `WKNavigationDelegate` policy (macOS), no `AddNavigationStarting` hook (WebView2), no `shouldOverrideUrlLoading` (Android) | 2 |
@@ -130,7 +199,7 @@ unchanged. Enforcement is gated behind an explicit switch.
 // preserves the current, permissive behaviour (all App.Bind entries available
 // to every view, no CSP). Set Strict to true to enable the default-deny model.
 type Security struct {
-    // Strict switches on the Tauri-v2-style default-deny model. When false,
+    // Strict switches on the default-deny capability model. When false,
     // capabilities are ignored and every view may call every binding.
     Strict bool
 
@@ -205,7 +274,7 @@ type PermissionGrant struct {
 type ScopeGlob string // e.g. "$APPDATA/**", "$APPLOCALDATA/**, https://*.example.com/*"
 ```
 
-Binding names are the appkit analogue of Tauri's `plugin:permission`
+Binding names are the appkit equivalent of plugin permission
 identifiers. There is **no separate reflection registry**: the command universe
 is the merged `App.Bind` + `View.Bind` name set, and a capability grants names
 from that universe. This keeps rule 6 (kind dispatch) untouched.
@@ -253,7 +322,7 @@ bridge freely.
 **Scope.** Opt-in via `App.Security.CSP`. Empty = no header = today's behaviour.
 `DevCSP` overrides `CSP` while `Debug` is on.
 
-**Key nuance (appkit-specific, not copy-pasted from Tauri).** appkit's IPC does
+**Key nuance (appkit-specific, not copy-pasted from another runtime).** appkit's IPC does
 **not** ride `fetch`/`connect-src`. The bridge uses native channels —
 `window.webkit.messageHandlers.__webview__.postMessage` (WebKitGTK), the
 `__webview__` WKScriptMessageHandler (macOS), `window.chrome.webview.postMessage`
@@ -333,7 +402,7 @@ nonce/hash generation for arbitrary user bundles is **deferred** (§9.4).
 
 **Threat.** Today a view can navigate anywhere and keep its bridge. This is the
 single highest-severity finding in the current codebase and the closest analogue
-to the live Tauri origin-validation bug class called out in the report.
+to the live origin-validation bug class called out in the report.
 
 **Policy (uniform across backends):**
 - Allow in-place navigation only to the view's own content origin:
@@ -380,7 +449,7 @@ known at `Navigate`; WebView2/Android read it from the navigation events.
   `ASSET_HOST` ⇒ false; `http(s)` allowlisted ⇒ external open; else cancel).
 
 **Reasonable-win boundary:** we enforce the policy and the origin gate. We do
-**not** try to emulate Tauri's remote-domain `localhost`-suffix hardening beyond
+**not** try to emulate the remote-domain `localhost`-suffix hardening beyond
 an exact-scheme+host match — the allowlist is exact, which is the conservative
 choice and eliminates the suffix-ambiguity bug class by construction.
 
@@ -401,7 +470,7 @@ command. `App.Bind` is global; `View.Bind` only overrides names.
   *filter* over that universe, applied per view at `App.Show`.
 - The events bridge (`eventsBindName` / `__appkit_event__`) is itself a binding
   name and therefore becomes capability-gated too; a view with no grant gets no
-  events bridge. This is the honest analogue of Tauri gating `core:event`.
+  events bridge. This is the honest analogue of gating the events API.
 
 **Where the filter is applied.** The cleanest insertion point is
 `showInitialView` in `view_core.go`, between `installEvents` and
@@ -516,7 +585,7 @@ token raises the bar for a forged bridge call after XSS.
   WebView2 `AddWebMessageReceived`; content scripts run in the main frame.
   Subframes are same-origin (enforced by Phase 1 `frame-src`/`frame-ancestors`
   and Phase 2 navigation policy), so same-origin subframes remain *trusted app
-  content*, matching Tauri's default where the webview content is the app. If an
+  content*, matching the model's default where the webview content is the app. If an
   app needs a cross-origin iframe, it must be allowlisted and treated as
   untrusted — out of scope for the initial retrofit (defer, §9.5).
 
@@ -533,7 +602,7 @@ token raises the bar for a forged bridge call after XSS.
   of the existing `{id, method, params}` envelope with a fallback (token
   empty = token check skipped) so the change is backward compatible.
 
-**5.3 Isolation hook — DEFERRED.** Tauri's iframe + `__TAURI_ISOLATION_HOOK__`
+**5.3 Isolation hook — DEFERRED.** the iframe + isolation-hook pattern
 + AES-GCM payload encryption is explicitly **out of scope** for this retrofit:
 it is weak on Linux/Android (the report's own finding), it is a large rewrite of
 the bridge envelope and the Android document-start script, and its marginal
@@ -552,8 +621,8 @@ value over Phases 2–4 for a single-window Go app is low. See §9.3.
 
 ### Phase 6 — Operational hardening & verification (L4 + ops)
 
-**6.1 Command-manifest regression test** (analogue of Tauri's
-`AppManifest::commands` parity test).
+**6.1 Command-manifest regression test** (analogue of a
+command-manifest parity test).
 - Enumerate every name in `App.Bind` ∪ `View.Bind` for a test app; assert:
   - with `Strict` and a capability set, every bound name is granted by at least
     one capability (fail loudly otherwise — a silently-ungranted binding is a
@@ -664,7 +733,7 @@ New tests (approximate):
 
 ### 9.2 Will NOT implement (would violate standing contracts)
 - Rewriting the kind-dispatched binding surface into typed
-  `#[tauri::command]`-style handlers with reflection-derived schemas (AGENTS
+  attribute-annotated typed command handlers with reflection-derived schemas (AGENTS
   rule 6).
 - A global `invoke(method, args)` removal — appkit never had a generic eval
   bridge, so there is nothing to delete; the plan instead keeps the map-based
@@ -672,7 +741,7 @@ New tests (approximate):
 - Post-hoc mutation of `App`/`View` for runtime capability changes (rule 4).
 
 ### 9.3 Defer — iframe isolation + AES-GCM hook
-Tauri's isolation pattern is the weakest on Linux/Android (the report's own
+The iframe isolation pattern is the weakest on Linux/Android (the report's own
 conclusion), is a large rewrite of the bridge envelope and the Android
 document-start script, and adds little over Phases 2–4 for a single-window Go
 app. Revisit only if appkit grows multi-webview untrusted-content support.
@@ -683,7 +752,7 @@ per-framework support. Ship the `Security.CSP` plumbing now; hash/nonce is a
 future `cmd`/tooling enhancement.
 
 ### 9.5 Defer — cross-origin iframe sandboxing
-Same-origin subframes are treated as trusted app content (Tauri's default
+Same-origin subframes are treated as trusted app content (the model's default
 posture). Sandboxing arbitrary third-party iframes is a distinct feature.
 
 ### 9.6 Defer — OS-level sandboxing
