@@ -345,7 +345,10 @@ plus all Linux, Windows and macOS targets. When `--format` is omitted the
 `package.formats` list from `appkit.yml` is used (and may include `android`),
 falling back to `android`. The CI release workflow builds the demo's Android APK
 and every configured package format on tagged releases and attaches them to the
-GitHub release.
+GitHub release. Tagged releases also publish the cross-compiled CLI binaries
+from `./cmd` as `appkit_<os>_<arch>` (with the release tag injected as the CLI
+version) and the desktop demo binaries from `./demo` as
+`appkit_demo_<os>_<arch>`.
 
 Flags: `--backend gtk3|gtk4` (Linux runtime dependencies; default from config or
 `gtk4`), `--arch amd64,arm64` (Linux/Windows; default `package.architectures` or

@@ -55,27 +55,51 @@ cross-bsd:
 cross-android:
 	CGO_ENABLED=0 GOOS=android go build ./...
 
+# Build release binaries for the full target matrix: the appkit CLI from ./cmd
+# as build/appkit_<target> and the demo app from ./demo as
+# build/appkit_demo_<target>.
 dist:
 	mkdir -p ./build && rm -f ./build/*
-	GOOS=windows GOARCH=amd64       go build -trimpath -ldflags="-s -w -buildid=" -o ./build/appkit_windows_amd64.exe ./demo/
-	GOOS=windows GOARCH=arm64       go build -trimpath -ldflags="-s -w -buildid=" -o ./build/appkit_windows_arm64.exe ./demo/
-	GOOS=windows GOARCH=386         go build -trimpath -ldflags="-s -w -buildid=" -o ./build/appkit_windows_386.exe ./demo/
-	GOOS=darwin  GOARCH=amd64       go build -trimpath -ldflags="-s -w -buildid=" -o ./build/appkit_darwin_amd64 ./demo/
-	GOOS=darwin  GOARCH=arm64       go build -trimpath -ldflags="-s -w -buildid=" -o ./build/appkit_darwin_arm64 ./demo/
-	GOOS=linux   GOARCH=amd64       go build -trimpath -ldflags="-s -w -buildid=" -o ./build/appkit_linux_amd64 ./demo/
-	GOOS=linux   GOARCH=arm64       go build -trimpath -ldflags="-s -w -buildid=" -o ./build/appkit_linux_arm64 ./demo/
-	GOOS=linux   GOARCH=386         go build -trimpath -ldflags="-s -w -buildid=" -o ./build/appkit_linux_386 ./demo/
-	GOOS=linux   GOARCH=arm GOARM=7 go build -trimpath -ldflags="-s -w -buildid=" -o ./build/appkit_linux_armv7 ./demo/
-	GOOS=linux   GOARCH=arm GOARM=6 go build -trimpath -ldflags="-s -w -buildid=" -o ./build/appkit_linux_armv6 ./demo/
-	GOOS=linux   GOARCH=arm GOARM=5 go build -trimpath -ldflags="-s -w -buildid=" -o ./build/appkit_linux_armv5 ./demo/
-	GOOS=linux   GOARCH=loong64     go build -trimpath -ldflags="-s -w -buildid=" -o ./build/appkit_linux_loong64 ./demo/
-	GOOS=linux   GOARCH=ppc64le     go build -trimpath -ldflags="-s -w -buildid=" -o ./build/appkit_linux_ppc64le ./demo/
-	GOOS=linux   GOARCH=riscv64     go build -trimpath -ldflags="-s -w -buildid=" -o ./build/appkit_linux_riscv64 ./demo/
-	GOOS=linux   GOARCH=s390x       go build -trimpath -ldflags="-s -w -buildid=" -o ./build/appkit_linux_s390x ./demo/
-	GOOS=freebsd GOARCH=amd64       go build -trimpath -ldflags="-s -w -buildid=" -o ./build/appkit_freebsd_amd64 ./demo/
-	GOOS=freebsd GOARCH=arm64       go build -trimpath -ldflags="-s -w -buildid=" -o ./build/appkit_freebsd_arm64 ./demo/
-	GOOS=netbsd  GOARCH=amd64       go build -trimpath -ldflags="-s -w -buildid=" -o ./build/appkit_netbsd_amd64 ./demo/
-	GOOS=netbsd  GOARCH=arm64       go build -trimpath -ldflags="-s -w -buildid=" -o ./build/appkit_netbsd_arm64 ./demo/
+	# appkit CLI (./cmd; its own Go module).
+	cd cmd && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w -buildid=" -o ../build/appkit_windows_amd64.exe .
+	cd cmd && CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go build -trimpath -ldflags="-s -w -buildid=" -o ../build/appkit_windows_arm64.exe .
+	cd cmd && CGO_ENABLED=0 GOOS=windows GOARCH=386 go build -trimpath -ldflags="-s -w -buildid=" -o ../build/appkit_windows_386.exe .
+	cd cmd && CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -trimpath -ldflags="-s -w -buildid=" -o ../build/appkit_darwin_amd64 .
+	cd cmd && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="-s -w -buildid=" -o ../build/appkit_darwin_arm64 .
+	cd cmd && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w -buildid=" -o ../build/appkit_linux_amd64 .
+	cd cmd && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w -buildid=" -o ../build/appkit_linux_arm64 .
+	cd cmd && CGO_ENABLED=0 GOOS=linux GOARCH=386 go build -trimpath -ldflags="-s -w -buildid=" -o ../build/appkit_linux_386 .
+	cd cmd && CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -trimpath -ldflags="-s -w -buildid=" -o ../build/appkit_linux_armv7 .
+	cd cmd && CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=6 go build -trimpath -ldflags="-s -w -buildid=" -o ../build/appkit_linux_armv6 .
+	cd cmd && CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=5 go build -trimpath -ldflags="-s -w -buildid=" -o ../build/appkit_linux_armv5 .
+	cd cmd && CGO_ENABLED=0 GOOS=linux GOARCH=loong64 go build -trimpath -ldflags="-s -w -buildid=" -o ../build/appkit_linux_loong64 .
+	cd cmd && CGO_ENABLED=0 GOOS=linux GOARCH=ppc64le go build -trimpath -ldflags="-s -w -buildid=" -o ../build/appkit_linux_ppc64le .
+	cd cmd && CGO_ENABLED=0 GOOS=linux GOARCH=riscv64 go build -trimpath -ldflags="-s -w -buildid=" -o ../build/appkit_linux_riscv64 .
+	cd cmd && CGO_ENABLED=0 GOOS=linux GOARCH=s390x go build -trimpath -ldflags="-s -w -buildid=" -o ../build/appkit_linux_s390x .
+	cd cmd && CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build -trimpath -ldflags="-s -w -buildid=" -o ../build/appkit_freebsd_amd64 .
+	cd cmd && CGO_ENABLED=0 GOOS=freebsd GOARCH=arm64 go build -trimpath -ldflags="-s -w -buildid=" -o ../build/appkit_freebsd_arm64 .
+	cd cmd && CGO_ENABLED=0 GOOS=netbsd GOARCH=amd64 go build -trimpath -ldflags="-s -w -buildid=" -o ../build/appkit_netbsd_amd64 .
+	cd cmd && CGO_ENABLED=0 GOOS=netbsd GOARCH=arm64 go build -trimpath -ldflags="-s -w -buildid=" -o ../build/appkit_netbsd_arm64 .
+	# demo app (./demo).
+	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w -buildid=" -o ./build/appkit_demo_windows_amd64.exe ./demo/
+	CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go build -trimpath -ldflags="-s -w -buildid=" -o ./build/appkit_demo_windows_arm64.exe ./demo/
+	CGO_ENABLED=0 GOOS=windows GOARCH=386 go build -trimpath -ldflags="-s -w -buildid=" -o ./build/appkit_demo_windows_386.exe ./demo/
+	CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -trimpath -ldflags="-s -w -buildid=" -o ./build/appkit_demo_darwin_amd64 ./demo/
+	CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="-s -w -buildid=" -o ./build/appkit_demo_darwin_arm64 ./demo/
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w -buildid=" -o ./build/appkit_demo_linux_amd64 ./demo/
+	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w -buildid=" -o ./build/appkit_demo_linux_arm64 ./demo/
+	CGO_ENABLED=0 GOOS=linux GOARCH=386 go build -trimpath -ldflags="-s -w -buildid=" -o ./build/appkit_demo_linux_386 ./demo/
+	CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -trimpath -ldflags="-s -w -buildid=" -o ./build/appkit_demo_linux_armv7 ./demo/
+	CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=6 go build -trimpath -ldflags="-s -w -buildid=" -o ./build/appkit_demo_linux_armv6 ./demo/
+	CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=5 go build -trimpath -ldflags="-s -w -buildid=" -o ./build/appkit_demo_linux_armv5 ./demo/
+	CGO_ENABLED=0 GOOS=linux GOARCH=loong64 go build -trimpath -ldflags="-s -w -buildid=" -o ./build/appkit_demo_linux_loong64 ./demo/
+	CGO_ENABLED=0 GOOS=linux GOARCH=ppc64le go build -trimpath -ldflags="-s -w -buildid=" -o ./build/appkit_demo_linux_ppc64le ./demo/
+	CGO_ENABLED=0 GOOS=linux GOARCH=riscv64 go build -trimpath -ldflags="-s -w -buildid=" -o ./build/appkit_demo_linux_riscv64 ./demo/
+	CGO_ENABLED=0 GOOS=linux GOARCH=s390x go build -trimpath -ldflags="-s -w -buildid=" -o ./build/appkit_demo_linux_s390x ./demo/
+	CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build -trimpath -ldflags="-s -w -buildid=" -o ./build/appkit_demo_freebsd_amd64 ./demo/
+	CGO_ENABLED=0 GOOS=freebsd GOARCH=arm64 go build -trimpath -ldflags="-s -w -buildid=" -o ./build/appkit_demo_freebsd_arm64 ./demo/
+	CGO_ENABLED=0 GOOS=netbsd GOARCH=amd64 go build -trimpath -ldflags="-s -w -buildid=" -o ./build/appkit_demo_netbsd_amd64 ./demo/
+	CGO_ENABLED=0 GOOS=netbsd GOARCH=arm64 go build -trimpath -ldflags="-s -w -buildid=" -o ./build/appkit_demo_netbsd_arm64 ./demo/
 
 js-check:
 	@command -v node >/dev/null 2>&1 || { echo "js-check: node is required (the injected JS is parsed and behavior-tested with it)"; exit 1; }
