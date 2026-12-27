@@ -17,9 +17,10 @@ the contract: follow it unless a change explicitly and deliberately rewrites it.
    subject to this.
 3. **Verify the build matrix before submitting.** At minimum `GOOS=windows
    GOARCH=amd64`, `GOOS=darwin GOARCH=amd64`, `GOOS=linux GOARCH=arm64`, plus the
-   BSD targets (`make cross`, `make cross-bsd`) and the Android tooling path
-   (`make cross-android`) must all build from the host. The real Android JNI build
-   needs the NDK (`go run ./cmd build`).
+   BSD targets (`make cross`, `make cross-bsd`), the Android tooling path
+   (`make cross-android`) and the `cmd` tool module (`make cmd-build`) must all
+   build from the host. The real Android JNI build needs the NDK
+   (`cd cmd && go run . build`).
 4. **Preserve the declarative contract.** `View` = config + post-spawn handle;
    `App` = config + runtime scope with settings frozen (snapshotted) on the first
    method call. No nested settings structs, no post-hoc mutation of `App`/`View`.
@@ -64,7 +65,8 @@ the contract: follow it unless a change explicitly and deliberately rewrites it.
   available (macOS, or `App.HTTP`).
 - `app_content.go` - `App.FS` resolver (`app://` paths, MIME map, HTML templating)
   and the request/response types.
-- `app_icon.go` - app icon → tray/desktop icon helpers.
+- `app_icon.go` - app icon → tray/desktop icon helpers; exports `EmbeddedIcon`
+  and `ScaleIconPNG`, reused by packaging and the Android launcher icon override.
 - `app_{darwin,unix,windows}.go` - per-platform app services: icon install,
   open/reveal, single-instance transport (Windows), autostart backend.
 - `bind_core.go` - binding model, reflection wrapper, batch planning, serial call
@@ -88,10 +90,14 @@ the contract: follow it unless a change explicitly and deliberately rewrites it.
   generators (shared by the runtime and the build tool).
 - `lib_windows_{386,amd64,arm64}.go` - the architecture-specific `putBounds`
   FFI shim.
-- `android/` - the Android build tool: `appkit.yml` config, Gradle project
-  generation, NDK compile, Gradle assemble, toolchain doctor/install, and the
-  embedded Gradle/Java template (`android/template/`, package `com.malivvan.appkit`).
-- `cmd/` - the Android build CLI (`cmd/main.go`, `cmd/ui.go`).
+- `android/` - the build-tool core: `appkit.yml` config (including the `package:`
+  section), Gradle project generation, NDK compile, Gradle assemble, toolchain
+  doctor/install, and the embedded Gradle/Java template (`android/template/`,
+  package `com.malivvan.appkit`).
+- `cmd/` - the build/packaging CLI, its **own Go module** (`cmd/go.mod`,
+  `replace` to `..`): `cmd/main.go`, `cmd/ui.go`, and the packers (`pack_nfpm.go`
+  for Linux deb/rpm/apk/ipk/arch via nFPM, `pack_msi.go` for Windows MSI via
+  nFPM+winres, `pack_macos.go` for the macOS universal Mach-O + `.app` bundle).
 - `example/` - nested Go module example app.
 - `demo/` - showcase app with `--selftest` (drives a real view; headless via
   `xvfb-run -a`).
@@ -111,6 +117,10 @@ the contract: follow it unless a change explicitly and deliberately rewrites it.
 - **No runtime geometry mutation** (see rule 5). This is a deliberate boundary,
   not a gap to fill.
 - **One tray per process**; a second `Set`/`Run` returns `ErrAlreadyRunning`.
+- **The CLI is a separate module.** `cmd/` has its own `go.mod`
+  (`github.com/malivvan/appkit/cmd`, `replace` to `..`), so the packaging
+  dependencies (nFPM, winres) never leak into the appkit library module; nothing
+  in the library imports `cmd/`.
 - **The binding surface is the API.** Do not add reflection-driven convenience
   (struct walking, method expansion, tags) - the kind-dispatch rule is the whole
   contract and keeps the JS bridge small and predictable.
@@ -180,4 +190,5 @@ go test -run 'Script|Bridge' -count=1 .      # JS bridge behaviour
 make check-imports                           # no net/http or crypto/tls imports
 make cross cross-bsd                         # full build matrix
 make cross-android                           # Android tooling path (CGO_ENABLED=0)
+make cmd-build cmd-vet cmd-test              # the separate ./cmd tool module
 ```

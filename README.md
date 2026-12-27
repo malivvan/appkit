@@ -255,27 +255,101 @@ typed Android events (`EventActivityCreated`, `EventActivityStarted`,
 
 ### Build tool
 
-The Android build tool lives at `./cmd` and reads `appkit.yml` from the
-repository root. It needs the Android SDK/NDK and JDK 17+ only for Android
-builds; the rest of appkit never imports it.
+The build/packaging CLI lives at `./cmd` as its own Go module
+(`github.com/malivvan/appkit/cmd`, with a `replace` to `..`), so its
+dependencies (nFPM, winres, ...) never leak into the appkit library module. It
+reads `appkit.yml`, searching upward from the current directory, so it can be
+run from the repository root or from `cmd/`:
 
 ```sh
-go run ./cmd doctor --fix --yes     # install/inspect the Android toolchain
-go run ./cmd init                   # write appkit.yml (--scaffold for main.go+frontend)
-go run ./cmd perm add camera location   # or --preset remote_control
-go run ./cmd build                  # -> bin/<app>.apk
-go run ./cmd dev                    # build -> install -> launch -> logs -> watch
+cd cmd
+go build -o ../appkit .                 # or: go run . <command>
+go run . doctor --fix --yes             # install/inspect the Android toolchain
+go run . init                           # write appkit.yml (--scaffold for main.go+frontend)
+go run . perm add camera location       # or --preset remote_control
+go run . build                          # -> bin/<app>.apk
+go run . dev                            # build -> install -> launch -> logs -> watch
+go run . pack --format all              # Android APK + Linux/Windows/macOS packages
 ```
 
 Commands: `init`, `perm list|add|remove|preset`, `build`, `pack`, `run`, `dev`,
 `device`, `logs`, `clean`, `doctor`, `version`. `appkit.yml` holds the app id,
-name, version, SDK levels, ABIs, permission keys, Go build tags/ldflags and
-output dir. Permissions are data (`appkit.AndroidPermissionCatalog` /
-`AndroidPermissionPresets`); the manifest is generated at build time.
-Signed releases read `APPKIT_KEYSTORE_FILE`, `APPKIT_KEYSTORE_PASSWORD`,
-`APPKIT_KEY_ALIAS`, `APPKIT_KEY_PASSWORD`; without them release falls back to the
-debug keystore. `go run ./cmd doctor --fix --yes` installs the SDK/NDK/JDK on
-CachyOS/Arch and Ubuntu/Debian and writes `~/.appkit/env`.
+name, version, SDK levels, ABIs, permission keys, Go build tags/ldflags, output
+dir and the `package:` section. Permissions are data
+(`appkit.AndroidPermissionCatalog` / `AndroidPermissionPresets`); the manifest
+is generated at build time. Signed releases read `APPKIT_KEYSTORE_FILE`,
+`APPKIT_KEYSTORE_PASSWORD`, `APPKIT_KEY_ALIAS`, `APPKIT_KEY_PASSWORD`; without
+them release falls back to the debug keystore. `doctor --fix --yes` installs the
+SDK/NDK/JDK on CachyOS/Arch and Ubuntu/Debian and writes `~/.appkit/env`.
+
+### Release packages (`pack`)
+
+`appkit pack` compiles the desktop app and produces release packages for all
+platforms. Formats are selected with `--format` (comma-separated):
+
+| Format | Platform | Tool | Artifact |
+|---|---|---|---|
+| `android` (default) | Android APK | Gradle/NDK | `bin/<app>.apk` |
+| `deb` | Debian/Ubuntu | nFPM | `.deb` |
+| `rpm` | Fedora/RHEL | nFPM | `.rpm` |
+| `apk` | Alpine | nFPM | `.apk` |
+| `ipk` | opkg targets | nFPM | `.ipk` |
+| `arch` / `archlinux` | Arch Linux | nFPM | `.pkg.tar.zst` |
+| `msi` / `windows` | Windows installer | nFPM + winres | `.msi` |
+| `darwin` / `macos` / `osx` | macOS universal | pure Go fat Mach-O + `.icns` | `_darwin_universal` + `.app` |
+
+`--format linux` selects the five Linux formats; `--format all` selects Android
+plus all Linux, Windows and macOS targets. When `--format` is omitted the
+`package.formats` list from `appkit.yml` is used, falling back to `android`.
+
+Flags: `--backend gtk3|gtk4` (Linux runtime dependencies; default from config or
+`gtk4`), `--arch amd64,arm64` (Linux/Windows; default `package.architectures` or
+host `GOARCH`), `--output DIR` (default `build.output_dir`), `--depends` (extra
+runtime dependencies appended), `--no-desktop` (skip `.desktop` entries, Windows
+shortcuts and the macOS `.app` bundle). macOS always produces a universal
+`amd64`+`arm64` executable regardless of `--arch`.
+
+Linux runtime dependencies are selected per format and GTK backend (all the
+other libs appkit loads - glib, gdk-pixbuf, libX11, gio - are transitive
+dependencies of these):
+
+| Format | gtk3 | gtk4 |
+|---|---|---|
+| deb | `libgtk-3-0t64 \| libgtk-3-0`, `libwebkit2gtk-4.1-0 \| libwebkit2gtk-4.0-37` | `libgtk-4-1`, `libwebkitgtk-6.0-4` |
+| rpm | `gtk3`, `webkit2gtk4.1` | `gtk4`, `webkitgtk6.0` |
+| apk (Alpine) | `gtk+3.0`, `webkit2gtk-4.1` | `gtk4.0`, `webkit2gtk-6.0` |
+| arch | `gtk3`, `webkit2gtk-4.1` | `gtk4`, `webkitgtk-6.0` |
+| ipk | *(none by default)* | *(none by default)* |
+
+openSUSE uses different RPM names (`libgtk-3-0`, `libwebkit2gtk-4_1-0`,
+`libgtk-4-1`, `libwebkitgtk-6_0-4`) and opkg targets vary: use `package.depends`
+or `--depends` to add/override dependencies. The Windows MSI installs the
+executable under `Program Files/<name>/`, embeds the icon, manifest and version
+info into the `.exe`, and (unless `--no-desktop`) creates Start Menu and Desktop
+shortcuts. The macOS output is a universal Mach-O executable plus a
+`<Display Name>.app` bundle with `Info.plist` and an `.icns` icon.
+
+```yaml
+package:
+  name: my-app
+  maintainer: "Me <me@example.com>"
+  description: "My app"
+  homepage: "https://example.com"
+  license: "MIT"
+  binary: my-app
+  backend: gtk4
+  architectures: [amd64, arm64]
+  formats: [deb, rpm, apk, ipk, arch, msi, darwin]
+  depends: []          # extra deps appended for Linux packages
+  icon: icon.png       # PNG icon; default appkit's built-in icon
+  desktop: true        # .desktop / Windows shortcuts / macOS .app bundle
+```
+
+`package.icon` accepts a PNG and is applied on every target: Linux hicolor
+theme icons (16-256 px) plus the `.desktop` `Icon=` entry, the Windows `.exe`
+resource and MSI shortcut icon, the macOS `.icns` in the `.app` bundle, and the
+Android launcher mipmaps (`ic_launcher.png` / `ic_launcher_round.png`, 48-192
+px). When unset, appkit's built-in icon (`app.png`) is used.
 
 ## Demos & testing
 

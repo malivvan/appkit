@@ -200,3 +200,158 @@ GOOS=android GOARCH=arm64 CGO_ENABLED=1 \
   go build ./...
 nm -D "$(find . -name libappkit.so -o -name '*.so' | head -1)" | grep Java_com_malivvan_appkit
 ```
+
+---
+
+## 6. Linux packaging via nFPM (deb / rpm / apk / ipk / Arch)
+
+Extend `appkit pack` (the `./cmd` tool) so it can also compile the desktop
+(Linux) app and produce release packages with `github.com/goreleaser/nfpm/v2`
+(targets `deb`, `rpm`, `apk`, `ipk`, `archlinux`) for either the **GTK3** or
+**GTK4** appkit backend. nFPM is imported only by `cmd/` (package main), never
+by the appkit library or the `android/` package.
+
+### 6.1 Runtime dependency research
+
+What appkit actually loads on Linux (`lib_unix.go` / `dialog` / icons, all via
+purego `dlopen`):
+
+- always: `libglib-2.0.so.0`, `libgobject-2.0.so.0`
+- **GTK3 backend:** `libgtk-3.so.0`, `libwebkit2gtk-4.1.so.0` (fallback
+  `libwebkit2gtk-4.0.so.37`), `libjavascriptcoregtk-4.1.so.0` (fallback 4.0)
+- **GTK4 backend:** `libwebkitgtk-6.0.so.4`, `libgtk-4.so.1`,
+  `libjavascriptcoregtk-6.0.so.1`
+- optional: `libX11.so.6` / `libgdk_pixbuf-2.0.so.0` (window icons),
+  `libgio-2.0.so.0` (GTK4 file dialog)
+
+Every one of these is a transitive dependency of the distro's GTK + WebKitGTK
+packages, so the package only needs to depend on GTK + WebKitGTK for the chosen
+backend (verified against Debian/Ubuntu, Fedora, Alpine, Arch packaging data):
+
+| Format | Backend | `Depends` |
+|---|---|---|
+| `deb` | gtk3 | `libgtk-3-0t64 \| libgtk-3-0`, `libwebkit2gtk-4.1-0 \| libwebkit2gtk-4.0-37` |
+| `deb` | gtk4 | `libgtk-4-1`, `libwebkitgtk-6.0-4` |
+| `rpm` | gtk3 | `gtk3`, `webkit2gtk4.1` (Fedora/RHEL names) |
+| `rpm` | gtk4 | `gtk4`, `webkitgtk6.0` |
+| `apk` | gtk3 | `gtk+3.0`, `webkit2gtk-4.1` |
+| `apk` | gtk4 | `gtk4.0`, `webkit2gtk-6.0` |
+| `ipk` | gtk3/gtk4 | *(none by default — opkg targets vary; override via `depends`)* |
+| `arch` | gtk3 | `gtk3`, `webkit2gtk-4.1` |
+| `arch` | gtk4 | `gtk4`, `webkitgtk-6.0` |
+
+Notes from the research:
+- Debian/Ubuntu: the `t64` time64 rename makes GTK3 `libgtk-3-0t64` on Debian
+  trixie / Ubuntu 24.04+ and `libgtk-3-0` on older releases — use dpkg
+  alternatives (`|`). Debian `Depends` is rendered verbatim, so alternatives
+  work; WebKit 4.1 (`libwebkit2gtk-4.1-0`) and legacy 4.0
+  (`libwebkit2gtk-4.0-37`) are both covered the same way. GTK4 is
+  `libwebkitgtk-6.0-4` + `libgtk-4-1`.
+- Fedora/RHEL: `webkit2gtk4.1` provides `libwebkit2gtk-4.1.so.0` (GTK3) and
+  `webkitgtk6.0` provides `libwebkitgtk-6.0.so.4` (GTK4); `gtk3`/`gtk4`.
+  openSUSE uses different names (`libgtk-3-0`, `libwebkit2gtk-4_1-0`,
+  `libgtk-4-1`, `libwebkitgtk-6_0-4`) — pass `--depends`/config overrides.
+- Alpine: GTK packages are `gtk+3.0` / `gtk4.0`; the WebKit packages are
+  `webkit2gtk-4.1` (GTK3) and `webkit2gtk-6.0` (GTK4 — note the name, it
+  provides `libwebkitgtk-6.0.so.4`).
+- Arch: `gtk3` + `webkit2gtk-4.1`, `gtk4` + `webkitgtk-6.0` (all in `extra`).
+- ipk/opkg: OpenWrt does not ship WebKitGTK/GTK, and Yocto/OpenEmbedded names
+  vary by layer — default to no declared dependencies and let the user add
+  them with `depends:` in `appkit.yml` or `--depends`.
+
+### 6.2 Design
+
+- **Config (`appkit.yml`, `package:` section, parsed in `android/config.go`):**
+  `name`, `maintainer`, `description`, `homepage`, `license`, `binary` (installed
+  exe name), `backend` (`gtk3`|`gtk4`, default `gtk4`), `formats`,
+  `architectures`, `depends` (extra deps appended), `desktop` (default `true`).
+- **CLI (`appkit pack`, implemented in `cmd/`):**
+  - `--format <list>` — `android`, `deb`, `rpm`, `apk`, `ipk`, `arch`/`archlinux`,
+    `linux` (all five), `all` (android + all five). Default: config
+    `package.formats` if set, else `android` (backwards compatible).
+  - `--backend gtk3|gtk4`, `--arch <list>` (default `package.architectures` or
+    host `GOARCH`), `--output <dir>` (default `build.output_dir`), `--depends
+    <list>` (extra deps), `--no-desktop`. Existing Android flags (`--abi`,
+    `--fat`, `--config`, `--generate-only`, `--compile-only`) stay.
+  - Linux flow: compile the desktop binary per arch (`GOOS=linux GOARCH=<arch>
+    CGO_ENABLED=0 go build -trimpath -ldflags "-s -w"` in `go.dir`), stage the
+    binary (`/usr/bin/<binary>`, `0755`) and a generated `.desktop` entry
+    (`/usr/share/applications/<name>.desktop`), then for each format × arch
+    build an `nfpm.Info` (Depends from the table + extras, Contents) and write
+    `pkg.Package(nfpm.WithDefaults(info), file)` into the output dir using
+    `pkg.ConventionalFileName(info)`.
+  - nFPM format names: `deb`, `rpm`, `apk`, `ipk`, `archlinux` (blank-import
+    `nfpm/v2/{deb,rpm,apk,ipk,arch}` to register).
+  - `cmd` keeps `//go:build !android` on every file so Android builds are
+    unaffected.
+- **Repo config**: root `appkit.yml` gains a `package:` section for the example.
+
+### 6.3 Progress
+
+- [x] Research dependency names per format/backend (Debian/Ubuntu, Fedora,
+      Alpine, Arch, opkg).
+- [x] `android/config.go`: `PackageConfig` parse/marshal/validate + tests.
+- [x] `cmd/` packaging with nFPM and the dependency table (`cmd/pack_nfpm.go`).
+- [x] Update root `appkit.yml` (`package:`), README, AGENTS.md.
+- [x] Tests: dependency table, config round-trip, end-to-end packaging of a
+      fixture app into all five formats (magic-byte/filename checks).
+- [x] Verify: gofmt, vet, lint, tests, check-imports, cross/cross-bsd,
+      cross-android, real `pack` runs for Linux/Windows/macOS.
+
+
+---
+
+## 7. Windows installers, macOS universal executables, and icons
+
+### 7.1 Research / design
+
+- **Windows installer (`msi`)** — nFPM's `msi` packager (registered by
+  `nfpm/v2/msi`, pure Go via `go.digitalxero.dev/go-msi`, builds on Linux). Use
+  `nfpm.MSI{ProductName, Manufacturer, InstallDir, Shortcuts}`: content
+  destination `/Program Files/<installDir>/<binary>.exe` routes through
+  INSTALLFOLDER (`Program Files/<installDir>`); Start Menu (`ProgramMenuFolder`)
+  and Desktop (`DesktopFolder`) shortcuts target that destination. Shortcut
+  `Icon` must be a PE file containing RT_ICON/RT_GROUP_ICON resources (raw .ico
+  is rejected by nFPM), so the exe is patched with `github.com/tc-hib/winres`
+  (`WriteToEXE`) after `GOOS=windows CGO_ENABLED=0 go build -H windowsgui` to
+  add the application icon (from the PNG), a VERSIONINFO (name/description/
+  company/version) and an application manifest (PerMonitorV2 DPI, Common
+  Controls v6). MSI arch mapping: amd64→x64, arm64→arm64, 386→x86; unsupported
+  architectures are filtered and a clear error is returned when none remain.
+- **macOS universal (`darwin`)** — build darwin/amd64 and darwin/arm64
+  (`CGO_ENABLED=0`), then combine with a pure-Go Mach-O fat writer (magic
+  `0xcafebabe`, big-endian `fat_arch` entries, 4 KiB alignment, CPU/subtype read
+  via `debug/macho`) — a `lipo -create` equivalent that works on any host.
+  Output `<name>_<version>_darwin_universal` plus (unless `--no-desktop`) a
+  `<Display Name>.app` bundle (`Contents/MacOS/<binary>` universal copy,
+  `Contents/Info.plist` with CFBundleIdentifier from `app_id`, executable name,
+  versions, CFBundleIconFile, NSPrincipalClass=NSApplication, and
+  `Contents/Resources/<binary>.icns`). `.icns` is written in pure Go: container
+  magic `icns` + chunks (`icp4`..`icp6`, `ic07`..`ic14`) holding PNG payloads
+  scaled by `appkit.ScaleIconPNG`.
+- **Icons on all platforms** — `package.icon` (PNG) defaults to appkit's
+  embedded `app.png` via new `appkit.EmbeddedIcon`/`appkit.ScaleIconPNG`
+  helpers:
+  - Linux: hicolor theme PNGs 16,32,48,64,128,256 + `.desktop` `Icon=<name>`
+  - Windows: exe icon resource (winres) + MSI shortcut icon
+  - macOS: `.icns` in the `.app` bundle
+  - Android: `res/mipmap-*/ic_launcher*.png` (48,72,96,144,192) replaced at
+    generate time when `package.icon` is set.
+- **`cmd/` as its own Go module** — `cmd/go.mod` (`module
+  github.com/malivvan/appkit/cmd`, `replace github.com/malivvan/appkit => ..`)
+  keeps nFPM/winres out of the library module. The CLI searches upward for
+  `appkit.yml` and resolves all build/output paths from the config's directory.
+- CLI tokens: add `msi`/`windows` and `darwin`/`macos`/`osx`; `linux` = five
+  Linux formats; `all` = android + five Linux + msi + darwin.
+
+### 7.2 Progress
+
+- [x] `appkit.EmbeddedIcon` / `appkit.ScaleIconPNG` exports.
+- [x] `PackageConfig.Icon` + format aliases (`msi`, `darwin`) in android/config.go.
+- [x] Linux hicolor icons + `.desktop` Icon=; Windows MSI + winres exe resources;
+      macOS universal Mach-O + `.icns` + `.app` bundle.
+- [x] Android launcher mipmaps from `package.icon`.
+- [x] `cmd/` extracted to its own module (`cmd/go.mod` + `cmd/go.sum`).
+- [x] Tests: MSI packaging, winres patching, universal Mach-O parsing,
+      ICNS encoding, icon loading/fallback, Android mipmap override.
+- [x] Docs: README packaging + icons, AGENTS.md module/architecture, PLAN.md.
