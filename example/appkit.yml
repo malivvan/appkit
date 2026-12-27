@@ -1,0 +1,21 @@
+# appkit example — build with `go run ./cmd build`, run on an arm64 device
+app_id: com.malivvan.appkit.example
+name: Appkit Example
+version: 1.0.0
+version_code: 1
+
+min_sdk: 24
+target_sdk: 34
+compile_sdk: 35
+
+abis: [arm64-v8a]
+
+permissions: [camera, location]
+
+go:
+  tags: [android]
+  ldflags: ""
+  dir: .
+
+build:
+  output_dir: bin
