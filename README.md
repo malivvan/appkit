@@ -3,7 +3,6 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/malivvan/appkit.svg)](https://pkg.go.dev/github.com/malivvan/appkit)
 [![CI](https://github.com/malivvan/appkit/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/malivvan/appkit/actions/workflows/ci.yml)
 [![codecov](https://codecov.io/gh/malivvan/appkit/branch/master/graph/badge.svg)](https://codecov.io/gh/malivvan/appkit)
-[![Release](https://img.shields.io/github/v/release/malivvan/appkit?sort=semver)](https://github.com/malivvan/appkit/releases/latest)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 **appkit** builds cross-platform desktop and Android apps in pure Go using the

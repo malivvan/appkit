@@ -2,7 +2,7 @@ package appkit
 
 import (
 	"crypto/sha256"
-	"encoding/hex"
+	"encoding/base64"
 	"errors"
 	"os"
 	"sync"
@@ -28,9 +28,12 @@ func (l *instanceGuard) Release() error {
 	return l.relErr
 }
 
+// instanceFingerprint returns a 128-bit hash of id, compactly encoded in
+// base64url (22 chars, no padding) so the lock/socket file names stay within
+// the unix sun_path length limit even under a long macOS temp dir.
 func instanceFingerprint(id string) string {
 	sum := sha256.Sum256([]byte(id))
-	return hex.EncodeToString(sum[:16])
+	return base64.RawURLEncoding.EncodeToString(sum[:16])
 }
 
 func acquireGuard(id string, onMessage func([]string)) (*instanceGuard, error) {

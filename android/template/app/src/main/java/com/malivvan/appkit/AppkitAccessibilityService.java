@@ -173,11 +173,14 @@ public class AppkitAccessibilityService extends AccessibilityService {
         }
     }
 
-    private static JSONObject errorJSON(String msg) {
+    private static String errorJSON(String msg) {
         try {
-            return new JSONObject().put("ok", false).put("error", msg != null ? msg : "error");
+            return new JSONObject()
+                    .put("ok", false)
+                    .put("error", msg != null ? msg : "error")
+                    .toString();
         } catch (Exception e) {
-            return new JSONObject();
+            return "{\"ok\":false,\"error\":\"error\"}";
         }
     }
 

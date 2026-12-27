@@ -41,14 +41,29 @@ func runtimeDir() string {
 
 // privateFallbackDir returns a per-user 0700 directory under the system temp
 // dir when XDG_RUNTIME_DIR is unavailable, so the single-instance socket is not
-// exposed in a world-writable location.
+// exposed in a world-writable location. When the system temp dir is already a
+// private, user-owned directory (e.g. macOS's per-user TMPDIR) it is used
+// directly so unix socket paths stay short.
 func privateFallbackDir() string {
-	dir := filepath.Join(os.TempDir(), "appkit-"+strconv.Itoa(os.Getuid()))
+	tmp := os.TempDir()
+	if info, err := os.Stat(tmp); err == nil && info.IsDir() &&
+		info.Mode().Perm()&0o077 == 0 && ownedByCurrentUser(info) {
+		return tmp
+	}
+	dir := filepath.Join(tmp, "appkit-"+strconv.Itoa(os.Getuid()))
 	if err := os.MkdirAll(dir, 0o700); err == nil {
 		_ = os.Chmod(dir, 0o700)
 		return dir
 	}
-	return os.TempDir()
+	return tmp
+}
+
+func ownedByCurrentUser(info os.FileInfo) bool {
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return false
+	}
+	return st.Uid == uint32(os.Getuid())
 }
 
 func isDirWritable(dir string) bool {

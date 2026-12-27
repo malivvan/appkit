@@ -3,6 +3,7 @@
 package appkit
 
 import (
+	"encoding/base64"
 	"net"
 	"path/filepath"
 	"strings"
@@ -11,11 +12,25 @@ import (
 )
 
 func TestInstanceFingerprintIs128Bit(t *testing.T) {
-	if got := len(instanceFingerprint("demo")); got != 32 {
-		t.Fatalf("instanceFingerprint length = %d, want 32 hex chars (128-bit)", got)
+	fp := instanceFingerprint("demo")
+	if len(fp) != 22 {
+		t.Fatalf("instanceFingerprint length = %d, want 22 base64url chars (128-bit)", len(fp))
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(fp)
+	if err != nil || len(raw) != 16 {
+		t.Fatalf("instanceFingerprint does not decode to 16 bytes: err=%v len=%d", err, len(raw))
 	}
 	if instanceFingerprint("a") == instanceFingerprint("b") {
 		t.Fatal("distinct ids must fingerprint differently")
+	}
+}
+
+func TestInstanceSocketPathFitsSunPath(t *testing.T) {
+	_, sock := instanceFiles("demo")
+	// sockaddr_un.sun_path is 104 bytes including NUL on macOS/BSD; the socket
+	// path must stay under 103 bytes or bind fails with EINVAL.
+	if len(sock) > 103 {
+		t.Fatalf("instance socket path too long for unix sun_path (%d > 103): %s", len(sock), sock)
 	}
 }
 
