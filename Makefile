@@ -1,6 +1,6 @@
-.PHONY: all build vet test test-short cover lint lint-bsd cross cross-bsd cross-android dist js-check check-imports fmt tidy demo clean
+.PHONY: all build vet test test-short cover lint lint-bsd cross cross-bsd cross-android dist js-check check-imports fmt tidy demo clean cmd-build cmd-vet cmd-test cmd-lint
 
-all: build vet test check-imports cross cross-android js-check
+all: build vet test check-imports cross cross-android js-check cmd-build cmd-vet cmd-test
 
 build:
 	go build ./...
@@ -24,6 +24,20 @@ lint:
 lint-bsd:
 	CGO_ENABLED=0 GOOS=freebsd golangci-lint run ./...
 	CGO_ENABLED=0 GOOS=netbsd golangci-lint run ./...
+
+# The ./cmd build tool is its own Go module (cmd/go.mod) so its dependencies
+# (nFPM, ...) do not leak into the appkit library module.
+cmd-build:
+	cd cmd && go build -o /dev/null .
+
+cmd-vet:
+	cd cmd && go vet ./...
+
+cmd-test:
+	cd cmd && go test -timeout 180s ./...
+
+cmd-lint:
+	cd cmd && golangci-lint run ./...
 
 cross: cross-bsd
 	GOOS=windows GOARCH=amd64 go build ./...
@@ -68,12 +82,14 @@ js-check:
 	go test -run 'Script|Bridge' -count=1 .
 
 check-imports:
-	@forbidden="$$(go list -f '{{range .Imports}}{{println .}}{{end}}{{range .TestImports}}{{println .}}{{end}}{{range .XTestImports}}{{println .}}{{end}}' ./... | sort -u | grep -E '^(net/http|crypto/tls)$$')"; \
-	if [ -n "$$forbidden" ]; then \
-		echo "check-imports: forbidden stdlib imports found:"; \
-		echo "$$forbidden"; \
-		exit 1; \
-	fi; \
+	@for dir in . cmd; do \
+		forbidden="$$(cd $$dir && go list -f '{{range .Imports}}{{println .}}{{end}}{{range .TestImports}}{{println .}}{{end}}{{range .XTestImports}}{{println .}}{{end}}' ./... | sort -u | grep -E '^(net/http|crypto/tls)$$')"; \
+		if [ -n "$$forbidden" ]; then \
+			echo "check-imports ($$dir): forbidden stdlib imports found:"; \
+			echo "$$forbidden"; \
+			exit 1; \
+		fi; \
+	done; \
 	echo "check-imports: ok (no net/http or crypto/tls imports)"
 
 fmt:

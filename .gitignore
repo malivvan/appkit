@@ -26,3 +26,6 @@ example/example
 .appkit/
 # Reasonix agent scratch
 .reasonix/
+
+# binary when building the cmd module in place
+cmd/cmd

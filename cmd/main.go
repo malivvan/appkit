@@ -1,6 +1,7 @@
 //go:build !android
 
-// Command appkit configures and builds Android WebView apps. It reads a
+// Command appkit configures and builds WebView apps for Android and packages
+// desktop (Linux) releases for deb/rpm/apk/ipk/Arch. It reads a
 // appkit.yml at the repository root, manages Android permissions, builds
 // APKs for the Galaxy A16 (and other arm64 devices), and diagnoses/fixes the
 // Android toolchain on CachyOS, Arch, Ubuntu and Debian.
@@ -45,7 +46,7 @@ func main() {
 	case "build":
 		err = cmdBuild(args, false)
 	case "pack":
-		err = cmdBuild(args, true)
+		err = cmdPack(args)
 	case "run":
 		err = cmdRun(args)
 	case "dev":
@@ -87,7 +88,7 @@ func usage() {
 		{"init", "write appkit.yml (optionally scaffold main.go + frontend/)"},
 		{"perm", "manage permissions: list | add | remove | preset"},
 		{"build", "build a debug or release APK"},
-		{"pack", "build a release APK (build --production)"},
+		{"pack", "build release packages (Android APK; deb/rpm/apk/ipk/arch via nfpm)"},
 		{"run", "build, install and launch on a connected device"},
 		{"dev", "fast loop: build → install → launch → logs → watch"},
 		{"device", "list connected Android devices"},
@@ -107,15 +108,55 @@ func usage() {
 		Cyan("keepalive")+Gray(", ")+Cyan("remote_control")+Gray(" — see `appkit perm list`"))
 }
 
-func loadConfig(flagPath string) (*android.Config, error) {
-	path := flagPath
-	if path == "" {
-		path = configFile
+// loadedConfig is a parsed appkit.yml plus where it came from.
+type loadedConfig struct {
+	cfg  *android.Config
+	path string // path to appkit.yml
+	root string // directory containing appkit.yml (the repository root)
+}
+
+// findConfigPath returns the explicit config path, or walks up from the current
+// directory looking for appkit.yml so the CLI can be run from a subdirectory
+// (for example the cmd module directory).
+func findConfigPath(flagPath string) (string, error) {
+	if flagPath != "" {
+		if _, err := os.Stat(flagPath); err != nil {
+			return "", fmt.Errorf("no %s found (run `appkit init` first)", flagPath)
+		}
+		return filepath.Abs(flagPath)
 	}
-	if _, err := os.Stat(path); err != nil {
-		return nil, fmt.Errorf("no %s found (run `appkit init` first)", path)
+	dir, err := os.Getwd()
+	if err != nil {
+		return "", err
 	}
-	return android.Load(path)
+	for {
+		p := filepath.Join(dir, configFile)
+		if _, err := os.Stat(p); err == nil {
+			return p, nil
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return "", fmt.Errorf("no %s found (run `appkit init` first)", configFile)
+}
+
+func loadConfig(flagPath string) (*loadedConfig, error) {
+	path, err := findConfigPath(flagPath)
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := android.Load(path)
+	if err != nil {
+		return nil, err
+	}
+	root, err := filepath.Abs(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	return &loadedConfig{cfg: cfg, path: path, root: root}, nil
 }
 
 func saveConfig(path string, cfg *android.Config) error {
@@ -239,11 +280,11 @@ func cmdPerm(args []string) error {
 	rest := args[1:]
 	switch sub {
 	case "list":
-		cfg, err := loadConfig("")
+		lc, err := loadConfig("")
 		if err != nil {
 			return err
 		}
-		printPermissions(cfg)
+		printPermissions(lc.cfg)
 		return nil
 	case "add":
 		fs := flag.NewFlagSet("perm add", flag.ContinueOnError)
@@ -252,10 +293,11 @@ func cmdPerm(args []string) error {
 		if err := fs.Parse(rest); err != nil {
 			return err
 		}
-		cfg, err := loadConfig(*configPath)
+		lc, err := loadConfig(*configPath)
 		if err != nil {
 			return err
 		}
+		cfg := lc.cfg
 		var keys []string
 		if *preset != "" {
 			expanded, err := appkit.AndroidPermissionExpandPreset(*preset)
@@ -273,7 +315,7 @@ func cmdPerm(args []string) error {
 				return err
 			}
 		}
-		if err := saveConfig(*configPath, cfg); err != nil {
+		if err := saveConfig(lc.path, cfg); err != nil {
 			return err
 		}
 		Success("enabled: " + Cyan(strings.Join(keys, ", ")))
@@ -287,10 +329,11 @@ func cmdPerm(args []string) error {
 		if err := fs.Parse(rest); err != nil {
 			return err
 		}
-		cfg, err := loadConfig(*configPath)
+		lc, err := loadConfig(*configPath)
 		if err != nil {
 			return err
 		}
+		cfg := lc.cfg
 		keys := fs.Args()
 		if len(keys) == 0 {
 			return errors.New("perm remove: give permission keys")
@@ -301,7 +344,7 @@ func cmdPerm(args []string) error {
 			}
 			cfg.DisablePermission(k)
 		}
-		if err := saveConfig(*configPath, cfg); err != nil {
+		if err := saveConfig(lc.path, cfg); err != nil {
 			return err
 		}
 		Success("disabled: " + Cyan(strings.Join(keys, ", ")))
@@ -310,10 +353,11 @@ func cmdPerm(args []string) error {
 		if len(rest) < 1 {
 			return errors.New("perm preset: give a preset name")
 		}
-		cfg, err := loadConfig("")
+		lc, err := loadConfig("")
 		if err != nil {
 			return err
 		}
+		cfg := lc.cfg
 		keys, err := appkit.AndroidPermissionExpandPreset(rest[0])
 		if err != nil {
 			return err
@@ -323,7 +367,7 @@ func cmdPerm(args []string) error {
 				return err
 			}
 		}
-		if err := saveConfig("", cfg); err != nil {
+		if err := saveConfig(lc.path, cfg); err != nil {
 			return err
 		}
 		Success(fmt.Sprintf("enabled preset %s (%d permissions)", Cyan(rest[0]), len(keys)))
@@ -384,10 +428,11 @@ func cmdBuild(args []string, productionDefault bool) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	cfg, err := loadConfig(*configPath)
+	lc, err := loadConfig(*configPath)
 	if err != nil {
 		return err
 	}
+	cfg := lc.cfg
 	if *abis != "" {
 		cfg.ABIs = splitList(*abis)
 	}
@@ -400,7 +445,7 @@ func cmdBuild(args []string, productionDefault bool) error {
 	if *generateOnly {
 		Section("appkit build — " + Bold(cfg.Name))
 		Step("generating Android project")
-		proj, err := android.GenerateOnly(cfg, ".")
+		proj, err := android.GenerateOnly(cfg, lc.root)
 		if err != nil {
 			return err
 		}
@@ -410,18 +455,18 @@ func cmdBuild(args []string, productionDefault bool) error {
 	if *compileOnly {
 		Section("appkit build — " + Bold(cfg.Name))
 		Step("generating Android project")
-		proj, err := android.GenerateOnly(cfg, ".")
+		proj, err := android.GenerateOnly(cfg, lc.root)
 		if err != nil {
 			return err
 		}
 		Step(fmt.Sprintf("compiling %s (%s)", Cyan("libappkit.so"), strings.Join(cfg.ABIs, ", ")))
-		if err := android.Compile(cfg, "."); err != nil {
+		if err := android.Compile(cfg, lc.root); err != nil {
 			return err
 		}
 		Success("compiled " + Cyan("libappkit.so") + " in " + Cyan(proj.Dir))
 		return nil
 	}
-	apk, err := buildWithUI(cfg, *production)
+	apk, err := buildWithUI(cfg, *production, lc.root)
 	if err != nil {
 		return err
 	}
@@ -431,7 +476,7 @@ func cmdBuild(args []string, productionDefault bool) error {
 
 // buildWithUI runs the full generate → compile → assemble pipeline with styled
 // step output and returns the APK path.
-func buildWithUI(cfg *android.Config, production bool) (string, error) {
+func buildWithUI(cfg *android.Config, production bool, rootDir string) (string, error) {
 	mode := Cyan("debug")
 	if production {
 		mode = Magenta("release")
@@ -442,15 +487,15 @@ func buildWithUI(cfg *android.Config, production bool) (string, error) {
 		Dim("abis"), Cyan(strings.Join(cfg.ABIs, ", ")),
 		Dim("mode"), mode)
 	Step("generating Android project")
-	if _, err := android.GenerateOnly(cfg, "."); err != nil {
+	if _, err := android.GenerateOnly(cfg, rootDir); err != nil {
 		return "", err
 	}
 	Step(fmt.Sprintf("compiling %s (%s)", Cyan("libappkit.so"), strings.Join(cfg.ABIs, ", ")))
-	if err := android.Compile(cfg, "."); err != nil {
+	if err := android.Compile(cfg, rootDir); err != nil {
 		return "", err
 	}
 	Step("assembling APK with Gradle")
-	return android.Assemble(cfg, ".", production)
+	return android.Assemble(cfg, rootDir, production)
 }
 
 // --- run / device / logs / clean -------------------------------------------
@@ -462,14 +507,15 @@ func cmdRun(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	cfg, err := loadConfig(*configPath)
+	lc, err := loadConfig(*configPath)
 	if err != nil {
 		return err
 	}
+	cfg := lc.cfg
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
-	apk, err := buildWithUI(cfg, false)
+	apk, err := buildWithUI(cfg, false, lc.root)
 	if err != nil {
 		return err
 	}
@@ -537,7 +583,16 @@ func cmdLogs(args []string) error {
 }
 
 func cmdClean(args []string) error {
-	if err := android.Clean("."); err != nil {
+	fs := flag.NewFlagSet("clean", flag.ContinueOnError)
+	configPath := fs.String("config", "", "config path")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	lc, err := loadConfig(*configPath)
+	if err != nil {
+		return err
+	}
+	if err := android.Clean(lc.root); err != nil {
 		return err
 	}
 	Success("cleaned " + Cyan("build/android") + " and " + Cyan("bin"))
@@ -559,8 +614,8 @@ func cmdDoctor(args []string) error {
 	}
 	sdk := *compileSDK
 	if sdk == 0 {
-		if cfg, err := loadConfig(""); err == nil {
-			sdk = cfg.CompileSDK
+		if lc, err := loadConfig(""); err == nil {
+			sdk = lc.cfg.CompileSDK
 		}
 	}
 	if sdk == 0 {
@@ -702,10 +757,11 @@ func cmdDev(args []string) error {
 		return err
 	}
 
-	cfg, err := loadConfig(*configPath)
+	lc, err := loadConfig(*configPath)
 	if err != nil {
 		return err
 	}
+	cfg := lc.cfg
 	if *abi != "" {
 		cfg.ABIs = splitList(*abi)
 	}
@@ -748,7 +804,7 @@ func cmdDev(args []string) error {
 		Dim("abis"), Cyan(strings.Join(cfg.ABIs, ", ")))
 
 	// Initial build + install + launch.
-	if err := devCycle(cfg, adb, serial); err != nil {
+	if err := devCycle(cfg, adb, serial, lc.root); err != nil {
 		return err
 	}
 
@@ -764,20 +820,16 @@ func cmdDev(args []string) error {
 	}
 
 	Info(Dim("watching for changes (Ctrl-C to stop)…"))
-	fingerprint := watchFingerprint(".")
+	fingerprint := watchFingerprint(lc.root)
 	for {
 		time.Sleep(*interval)
-		next := watchFingerprint(".")
+		next := watchFingerprint(lc.root)
 		if next == fingerprint {
 			continue
 		}
 		fingerprint = next
 		// Reload the config in case appkit.yml changed.
-		path := *configPath
-		if path == "" {
-			path = configFile
-		}
-		if reloaded, err := android.Load(path); err == nil {
+		if reloaded, err := android.Load(lc.path); err == nil {
 			if *abi != "" {
 				reloaded.ABIs = splitList(*abi)
 			}
@@ -794,7 +846,7 @@ func cmdDev(args []string) error {
 			}
 		}
 		Section("Change detected — rebuilding")
-		if err := devCycle(cfg, adb, serial); err != nil {
+		if err := devCycle(cfg, adb, serial, lc.root); err != nil {
 			Failure("dev rebuild failed: " + err.Error())
 			Info(Dim("still watching for changes…"))
 		}
@@ -802,8 +854,8 @@ func cmdDev(args []string) error {
 }
 
 // devCycle builds a debug APK, installs it and launches the main activity.
-func devCycle(cfg *android.Config, adb, serial string) error {
-	apk, err := buildWithUI(cfg, false)
+func devCycle(cfg *android.Config, adb, serial, rootDir string) error {
+	apk, err := buildWithUI(cfg, false, rootDir)
 	if err != nil {
 		return err
 	}
