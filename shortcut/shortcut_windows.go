@@ -128,7 +128,6 @@ func register(h Hotkey, handler func()) (func(), error) {
 
 	errc := make(chan error, 1)
 	ready := make(chan struct{})
-	done := make(chan struct{})
 	var threadID uint32
 
 	go func() {
@@ -160,7 +159,6 @@ func register(h Hotkey, handler func()) (func(), error) {
 	var once sync.Once
 	unregister := func() {
 		once.Do(func() {
-			close(done)
 			user32UnregisterHotKey(0, id)
 			// Wake GetMessage so the pump observes WM_QUIT and exits.
 			user32PostThreadMessageW(threadID, wmQuit, 0, 0)
