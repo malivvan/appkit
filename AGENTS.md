@@ -17,7 +17,9 @@ the contract: follow it unless a change explicitly and deliberately rewrites it.
    subject to this.
 3. **Verify the build matrix before submitting.** At minimum `GOOS=windows
    GOARCH=amd64`, `GOOS=darwin GOARCH=amd64`, `GOOS=linux GOARCH=arm64`, plus the
-   BSD targets (`make cross`, `make cross-bsd`) must all build from the host.
+   BSD targets (`make cross`, `make cross-bsd`) and the Android tooling path
+   (`make cross-android`) must all build from the host. The real Android JNI build
+   needs the NDK (`go run ./cmd build`).
 4. **Preserve the declarative contract.** `View` = config + post-spawn handle;
    `App` = config + runtime scope with settings frozen (snapshotted) on the first
    method call. No nested settings structs, no post-hoc mutation of `App`/`View`.
@@ -171,11 +173,11 @@ the contract: follow it unless a change explicitly and deliberately rewrites it.
 
 ```bash
 gofmt -l .                                   # must print nothing
-go vet ./...                                 # and GOOS=darwin / GOOS=windows / GOOS=android
-golangci-lint run ./...                      # 0 issues; also GOOS=darwin/windows/android
+go vet ./...                                 # and GOOS=darwin / GOOS=windows
+golangci-lint run ./...                      # 0 issues; also GOOS=darwin/windows
 go test -race ./...                          # linux
 go test -run 'Script|Bridge' -count=1 .      # JS bridge behaviour
 make check-imports                           # no net/http or crypto/tls imports
 make cross cross-bsd                         # full build matrix
-CGO_ENABLED=0 GOOS=android go build ./...    # Android tooling path
+make cross-android                           # Android tooling path (CGO_ENABLED=0)
 ```

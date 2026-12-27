@@ -1,4 +1,4 @@
-# appkit example — build with `go run ./cmd build`, run on an arm64 device
+# appkit repository config — build the example app with `go run ./cmd build`
 app_id: com.malivvan.appkit.example
 name: Appkit Example
 version: 1.0.0
@@ -15,7 +15,7 @@ permissions: [camera, location]
 go:
   tags: [android]
   ldflags: ""
-  dir: .
+  dir: example
 
 build:
   output_dir: bin

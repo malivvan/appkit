@@ -373,12 +373,12 @@ func downloadCmdlineTools(sdk string) error {
 		}
 		out, err := os.OpenFile(dest, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
 		if err != nil {
-			rc.Close()
+			_ = rc.Close()
 			return err
 		}
 		_, copyErr := io.Copy(out, rc)
-		out.Close()
-		rc.Close()
+		_ = out.Close()
+		_ = rc.Close()
 		if copyErr != nil {
 			return copyErr
 		}
@@ -429,7 +429,7 @@ export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin
 				continue
 			}
 			_, _ = f.WriteString("\n# appkit android toolchain\n" + sourceLine)
-			f.Close()
+			_ = f.Close()
 		}
 	}
 	return nil

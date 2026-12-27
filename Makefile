@@ -1,6 +1,6 @@
-.PHONY: all build vet test test-short cover lint lint-bsd cross cross-bsd dist js-check check-imports fmt tidy demo clean
+.PHONY: all build vet test test-short cover lint lint-bsd cross cross-bsd cross-android dist js-check check-imports fmt tidy demo clean
 
-all: build vet test check-imports cross js-check
+all: build vet test check-imports cross cross-android js-check
 
 build:
 	go build ./...
@@ -35,6 +35,11 @@ cross: cross-bsd
 cross-bsd:
 	CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build ./...
 	CGO_ENABLED=0 GOOS=netbsd GOARCH=amd64 go build ./...
+
+# Android tooling path (no cgo). The real JNI build needs the NDK and is driven
+# by the Android build tool (`go run ./cmd build`).
+cross-android:
+	CGO_ENABLED=0 GOOS=android go build ./...
 
 dist:
 	mkdir -p ./build && rm -f ./build/*

@@ -214,7 +214,7 @@ func FindSDK() (string, error) {
 			return c, nil
 		}
 	}
-	return "", fmt.Errorf("Android SDK not found (set ANDROID_HOME or install into ~/Android/Sdk); run `appkit doctor`")
+	return "", fmt.Errorf("android SDK not found (set ANDROID_HOME or install into ~/Android/Sdk); run `appkit doctor`")
 }
 
 // FindNDK locates the Android NDK: $ANDROID_NDK_HOME, then the newest $SDK/ndk/*.
@@ -231,7 +231,7 @@ func FindNDK() (string, error) {
 	ndkDir := filepath.Join(sdk, "ndk")
 	entries, err := os.ReadDir(ndkDir)
 	if err != nil {
-		return "", fmt.Errorf("Android NDK not found under %s (set ANDROID_NDK_HOME or install one with `sdkmanager \"ndk;29.0.14206865\"`)", ndkDir)
+		return "", fmt.Errorf("android NDK not found under %s (set ANDROID_NDK_HOME or install one with `sdkmanager \"ndk;29.0.14206865\"`)", ndkDir)
 	}
 	var versions []string
 	for _, e := range entries {
@@ -240,7 +240,7 @@ func FindNDK() (string, error) {
 		}
 	}
 	if len(versions) == 0 {
-		return "", fmt.Errorf("Android NDK not found under %s", ndkDir)
+		return "", fmt.Errorf("android NDK not found under %s", ndkDir)
 	}
 	sort.Slice(versions, func(i, j int) bool { return versionLess(versions[i], versions[j]) })
 	return filepath.Join(ndkDir, versions[len(versions)-1]), nil
@@ -479,7 +479,7 @@ func checkJava() error {
 			return nil
 		}
 	}
-	return fmt.Errorf("Java not found (AGP 9 requires JDK 17+); install a JDK and/or set JAVA_HOME — run `appkit doctor`")
+	return fmt.Errorf("java not found (AGP 9 requires JDK 17+); install a JDK and/or set JAVA_HOME — run `appkit doctor`")
 }
 
 func copyFile(src, dst string) error {
@@ -487,12 +487,12 @@ func copyFile(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	defer in.Close()
+	defer func() { _ = in.Close() }()
 	out, err := os.Create(dst)
 	if err != nil {
 		return err
 	}
-	defer out.Close()
+	defer func() { _ = out.Close() }()
 	if _, err := io.Copy(out, in); err != nil {
 		return err
 	}

@@ -46,6 +46,11 @@ jobs:
             echo "== GOOS=$os =="
             GOOS=$os make check-imports
           done
+          echo "== GOOS=android =="
+          CGO_ENABLED=0 GOOS=android make check-imports
+
+      - name: Android build (tooling path)
+        run: CGO_ENABLED=0 GOOS=android go build ./...
 
       - name: Run unit tests with the race detector
         run: go test -race -covermode atomic -coverprofile=covprofile ./...
