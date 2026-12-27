@@ -116,15 +116,22 @@ the contract: follow it unless a change explicitly and deliberately rewrites it.
   bridge section). `--selftest` drives a real desktop view (headless via
   `xvfb-run -a`); on Android desktop-only sections hide themselves and the UI
   adapts to touch/safe areas.
-- `systray/`, `notify/`, `dialog/` - companion packages, each with its own `demo/`.
-  `systray/` owns the purego desktop shell surfaces: tray icons and their menus
-  (macOS `NSStatusItem`, Windows `Shell_NotifyIcon`, Linux/BSD D-Bus
+- `systray/`, `shortcut/`, `notify/`, `dialog/` - companion packages. `systray/`
+  owns the purego desktop shell surfaces: tray icons and their menus (macOS
+  `NSStatusItem`, Windows `Shell_NotifyIcon`, Linux/BSD D-Bus
   `StatusNotifierItem` + `com.canonical.dbusmenu`), native application menu bars
   (macOS `SetMenu`/`AttachMenu`, Windows per-window `AttachMenu`) and pop-up
   context menus (`ShowContextMenu`/`ShowContextMenuAt` on macOS/Windows). One
   shared `Item` model covers all three; Linux/BSD/Android return
   `ErrUnsupported` for application menu bars and standalone context menus (their
-  tray menu is native via the `StatusNotifierItem` host).
+  tray menu is native via the `StatusNotifierItem` host). `shortcut/` registers
+  system-wide hotkeys (macOS Carbon `RegisterEventHotKey`, Windows
+  `RegisterHotKey` + a `WM_HOTKEY` pump, Linux X11 `XGrabKey`; Wayland and the
+  BSDs return `ErrUnsupported`). `systray/`, `notify/` and `dialog/` ship `demo/`
+  examples.
+- `update/` - separate module (`update/go.mod`) implementing the ed25519-signed
+  GitHub Releases auto-updater and atomic binary replace/rollback.
+- `fcm/` - separate module (`fcm/go.mod`) wrapping the FCM HTTP v1 sender API.
 - `README.md` - the user guide (concepts, API, CLI, platform notes) including the
   manual startup/memory measurement procedures and recorded IPC benchmark
   baseline.
@@ -154,6 +161,10 @@ the contract: follow it unless a change explicitly and deliberately rewrites it.
   (`github.com/malivvan/appkit/cmd`, `replace` to `..`), so the packaging
   dependencies (nFPM, winres) never leak into the appkit library module; nothing
   in the library imports `cmd/`.
+- **HTTP-bearing helpers are separate modules.** `fcm/` (FCM HTTP v1 sender) and
+  `update/` (GitHub Releases transport) each have their own `go.mod`, keeping
+  `net/http`/`crypto/tls` out of the appkit library module (`make check-imports`
+  enforces the restriction on the library and `cmd` modules).
 - **Android scaffolding and toolchain live in `~/.appkit`.** Projects carry only
   `appkit.yml`, Go sources and web assets (for example `demo/assets/`) - never
   Java or Gradle files. The
@@ -270,4 +281,6 @@ make check-imports                           # no net/http or crypto/tls imports
 make cross cross-bsd                         # full build matrix
 make cross-android                           # Android tooling path (CGO_ENABLED=0)
 make cmd-build cmd-vet cmd-test              # the separate ./cmd tool module
+make update-build update-test                # the separate ./update module
+make fcm-build fcm-test                      # the separate ./fcm module
 ```

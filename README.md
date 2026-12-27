@@ -239,6 +239,10 @@ Architectures marked `*` are compile-tested only; reports from real hardware are
 welcome. Android builds use the Android NDK and Gradle through the `./cmd` tool;
 the JNI bridge is the only cgo in the project.
 
+Desktop shell integration (tray icon/menu, native application menus, pop-up
+context menus) is provided by the purego `systray` package; see
+[Context menus](#context-menus) for the per-platform support matrix.
+
 ## How appkit works
 
 - **No bundled engine.** appkit calls the OS WebView directly: Objective-C
@@ -642,10 +646,9 @@ off the WebView path:
 
 Measurement: `make bench` runs the headless Go IPC benchmarks (smoke mode in
 CI), `go test -run TestBridgeJSMicroBench -v .` runs the Node bridge
-micro-benchmark, and [`bench/STARTUP.md`](bench/STARTUP.md) and
-[`bench/MEMORY.md`](bench/MEMORY.md) document the manual startup-breakdown and
-memory-soak procedures. `./demo --selftest` includes a bridge-burst performance
-smoke check.
+micro-benchmark, and [Benchmarks and measurement](#benchmarks-and-measurement)
+documents the manual startup-breakdown and memory-soak procedures.
+`./demo --selftest` includes a bridge-burst performance smoke check.
 
 Deliberately out of scope for now: raw `ArrayBuffer` binary return paths, a
 streaming channel primitive, a `View`-level hidden-until-ready flag (call
@@ -1661,9 +1664,8 @@ JS-parsing check (requires Node). Other useful targets: `make test-short`,
 `make cross`, `make cross-bsd`, `make cross-android`, `make demo-apk`,
 `make demo-pack`, `make bench`, `make cmd-build`, `make cmd-vet`,
 `make cmd-test`, `make fcm-build`, `make fcm-test`, `make update-build`,
-`make update-test`. See [`bench/STARTUP.md`](bench/STARTUP.md) and
-[`bench/MEMORY.md`](bench/MEMORY.md) for the manual startup and memory
-procedures.
+`make update-test`. See [Benchmarks and measurement](#benchmarks-and-measurement)
+for the manual startup and memory procedures.
 
 CI runs gofmt + golangci-lint across darwin/linux/windows, import restrictions,
 the Android tooling build, the `cmd` module checks, unit tests with `-race`
@@ -1671,6 +1673,122 @@ the Android tooling build, the `cmd` module checks, unit tests with `-race`
 headless, macOS tests, Windows WebView2 tests, FreeBSD/NetBSD cross-builds and
 lint, the full binary/packaging matrix, and publishes a GitHub release for
 `v*` tags.
+
+## Benchmarks and measurement
+
+CI runs the headless unit/JS benchmarks; first-paint timing and memory are
+platform measurements. These procedures check that startup stays dominated by
+the platform WebView spawn (the floor) and not by Go-side work, and that memory
+scales only with resident WebViews.
+
+### Startup measurement (manual procedure)
+
+**What is already deferred**
+
+- `App.begin()` no longer loads the engine. `ensureInit()` runs on the first
+  `App.Show` (via `App.start`), so `Copy`, `Paste`, `Notify`, `Open` and
+  `Reveal` do not pay the GTK/WebKit (or Cocoa/WebKit) dlopen cost.
+- `App.start` no longer decodes the app icon or scales the tray icon. Both run
+  on a background goroutine after the first view is wired (`startIcons`), with
+  the native `setAppIcon` call dispatched to the view's UI loop.
+- `App.Wait` only wakes the UI loop when it is actually pumping.
+
+**Procedure**
+
+Instrument the three phases in a scratch copy of `demo/main.go` (or a minimal
+app) with `time.Now()` timestamps:
+
+1. `t0`: process start (first line of `main`).
+2. `t1`: immediately before `app.Show(view)` (covers runtime setup).
+3. `t2`: immediately after `app.Show(view)` returns (covers `ensureInit`,
+   `newView`, WebView/window creation, binding install, `Navigate`).
+4. `t3`: inside `view.Ready` (first page load complete → first meaningful paint
+   is at or before this point).
+5. `t4`: first bound function response (sanity check of the bridge round trip).
+
+Report `t1-t0`, `t2-t1`, `t3-t2`, and `t3-t0`. `t3-t2` is dominated by the
+platform WebView process spawn (WebProcess fork, GPU negotiation, sandbox /
+compositor init - typically ~100-200 ms on macOS and Linux GTK). `t1-t0` and
+the Go part of `t2-t1` should be sub-millisecond; if they grow, treat it as a
+regression.
+
+Run on each desktop platform in release mode (`-ldflags="-s -w"`); Android
+startup timing needs `adb shell am start -W` plus logcat timestamps.
+
+### Baseline: Go-side IPC benchmarks
+
+Measured on Linux/amd64 (i5-8250U, Go 1.27.5) with
+`go test -short -run '^$' -bench . -benchtime=200ms -benchmem .`:
+
+| Benchmark | ns/op | B/op | allocs/op |
+|---|---:|---:|---:|
+| `BenchmarkWrapBindingCall` | 3070 | 208 | 10 |
+| `BenchmarkCallBindingReplyScript` | 5873 | 793 | 26 |
+| `BenchmarkWorkQueueDrain` (64 tasks) | 5324 | 2310 | 11 |
+| `BenchmarkReplyQueueBatch` (32 replies) | 3225 | 5360 | 8 |
+| `BenchmarkContentServe/html-template` | 6736 | 896 | 24 |
+| `BenchmarkContentServe/css` | 1003 | 320 | 6 |
+
+Node bridge micro-benchmark (`go test -run TestBridgeJSMicroBench -v .`):
+`call` ≈ 14 µs/op and `onReply` ≈ 0.5 µs/op (call includes
+`crypto.getRandomValues` plus `JSON.stringify`; reply uses the raw-JSON fast
+path, no `JSON.parse`).
+
+### Memory measurement (manual procedure)
+
+Memory in a WebView app is dominated by the platform WebView processes and
+scales with the number of resident WebViews, not with idle time. Use this
+procedure for release checks and after changing window lifecycle handling.
+
+**What appkit configures now**
+
+- **Window lifecycle**: `View.Close()` destroys the WebView (reclaiming its
+  renderer and GPU memory); `View.Hide()` keeps it alive. Use `Close()` for
+  infrequently used windows (see the
+  [window lifecycle policy](#window-lifecycle-and-memory)).
+- **WebKitGTK cache model**: `WEBKIT_CACHE_MODEL_DOCUMENT_VIEWER` is set on the
+  WebKit context (smaller cache; appkit apps are not browsers).
+- **WebKitGTK memory pressure**: a `WebKitMemoryPressureSettings` object limits
+  the web process to 512 MB with a 0.5 kill threshold (when WebKitGTK ≥ 2.34
+  exposes the API), so a runaway page is killed instead of driving the host to
+  OOM.
+- **WebView2**: no suspend/restore policy is applied by default (deferred; the
+  interface is runtime-dependent).
+- **Android**: `setRendererPriorityPolicy(RENDERER_PRIORITY_BOUND, true)` and
+  `onRenderProcessGone` recreate the activity if the system reclaims a hidden
+  renderer; `android:hardwareAccelerated="true"` and a high render priority are
+  set.
+
+**Procedure**
+
+1. Launch the app with a **fixed number of windows** (for example one main
+   window; then open a second window, then close it).
+2. Sample private memory every 30 s for 30+ minutes (CI cannot do this
+   reliably, so run locally/release-time) by role:
+   - **Linux/BSD**: `ps -o pid,rss,comm -C WebKitWebProcess,WebKitNetworkProcess`
+     plus the main process and the compositor if separate.
+   - **macOS**: Activity Monitor / `ps` for the app, `com.apple.WebKit.WebContent`
+     (one per WKWebView), `com.apple.WebKit.GPU`, `com.apple.WebKit.Networking`.
+   - **Windows**: Task Manager / `Get-Counter` for the app and the
+     `msedgewebview2.exe` browser/renderer/GPU/utility processes.
+   - **Android**: `adb shell dumpsys meminfo <package>` (PSS per process).
+3. Pass conditions:
+   - Memory is flat over time at a fixed window count (no idle leak).
+   - Closing a cold window with `Close()` returns its renderer/GPU memory to
+     baseline; `Hide()` is expected to return nothing (it keeps the WebView).
+   - No unbounded `WebKitWebProcess` growth: check for root-level
+     `backdrop-filter`, per-element `will-change`, or `translateZ(0)` layers
+     (the known compositor-layer leak trigger), and confirm the memory-pressure
+     limit is active if a page does over-allocate.
+4. Record the numbers (date, platform, WebView version, window count) in the
+   release notes or a local note.
+
+**Baseline approach**
+
+Compare windows with the same WebView count across builds; a regression is a
+higher per-window increment or a non-flat curve over the soak window. The
+WebKitGTK web-process cap and cache model should keep idle Linux memory below
+the pre-optimization default (`WEB_BROWSER` cache model, no pressure limit).
 
 ## Troubleshooting
 
