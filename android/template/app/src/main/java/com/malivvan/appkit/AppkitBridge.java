@@ -10,8 +10,10 @@ import android.app.PendingIntent;
 import android.app.usage.UsageEvents;
 import android.app.usage.UsageStats;
 import android.app.usage.UsageStatsManager;
+import android.app.admin.DevicePolicyManager;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -1374,11 +1376,28 @@ public class AppkitBridge {
             if (!shouldResume) {
                 return;
             }
+            if (pendingBackgroundLocation) {
+                pendingBackgroundLocation = false;
+                if (hasLocationPermission()) {
+                    mainHandler.post(() -> activity.requestPermissions(
+                            new String[]{"android.permission.ACCESS_BACKGROUND_LOCATION"},
+                            BACKGROUND_LOCATION_REQUEST));
+                } else {
+                    emitPermissionResult("background_location", false);
+                }
+                return;
+            }
             if (hasLocationPermission()) {
                 getLocation();
             } else {
                 emitLocationError("location permission denied");
             }
+            return;
+        }
+        if (requestCode == BACKGROUND_LOCATION_REQUEST) {
+            boolean granted = grantResults.length > 0
+                    && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            emitPermissionResult("background_location", granted);
         }
     }
 
@@ -2455,5 +2474,258 @@ public class AppkitBridge {
                             + (canScheduleExactAlarms() ? "true" : "false") + "}");
         } catch (Exception ignored) {
         }
+    }
+
+    // MARK: - Notification access -------------------------------------------------
+
+    /** True when the notification listener service is connected. */
+    public boolean notificationListenerConnected() {
+        return AppkitNotificationListenerService.isConnected();
+    }
+
+    /** Open Settings > Notification access. */
+    public void requestNotificationAccess() {
+        mainHandler.post(() -> {
+            try {
+                Intent intent = new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS);
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                activity.startActivity(intent);
+            } catch (Exception e) {
+                Log.e(TAG, "requestNotificationAccess failed", e);
+            }
+        });
+    }
+
+    /** Currently-posted notifications as JSON. */
+    public String activeNotificationsJson() {
+        return AppkitNotificationListenerService.activeNotifications();
+    }
+
+    // MARK: - Device administration ----------------------------------------------
+
+    private ComponentName deviceAdminComponent() {
+        return new ComponentName(activity, AppkitDeviceAdminReceiver.class);
+    }
+
+    private DevicePolicyManager devicePolicyManager() {
+        return (DevicePolicyManager) activity.getSystemService(Context.DEVICE_POLICY_SERVICE);
+    }
+
+    /** True when the appkit device admin is active. */
+    public boolean deviceAdminActive() {
+        try {
+            DevicePolicyManager dpm = devicePolicyManager();
+            return dpm != null && dpm.isAdminActive(deviceAdminComponent());
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** Open the system "Activate device admin" dialog. */
+    public void requestDeviceAdmin() {
+        mainHandler.post(() -> {
+            try {
+                Intent intent = new Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN);
+                intent.putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, deviceAdminComponent());
+                intent.putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                        "Enable device administration for appkit");
+                activity.startActivity(intent);
+            } catch (Exception e) {
+                Log.e(TAG, "requestDeviceAdmin failed", e);
+            }
+        });
+    }
+
+    /** Deactivate the appkit device admin. */
+    public void removeDeviceAdmin() {
+        mainHandler.post(() -> {
+            try {
+                DevicePolicyManager dpm = devicePolicyManager();
+                if (dpm != null) dpm.removeActiveAdmin(deviceAdminComponent());
+            } catch (Exception e) {
+                Log.e(TAG, "removeDeviceAdmin failed", e);
+            }
+        });
+    }
+
+    /** Lock the device immediately (requires active device admin). */
+    public void lockNow() {
+        mainHandler.post(() -> {
+            try {
+                DevicePolicyManager dpm = devicePolicyManager();
+                if (dpm != null) dpm.lockNow();
+            } catch (Exception e) {
+                Log.e(TAG, "lockNow failed", e);
+            }
+        });
+    }
+
+    /** Perform a factory reset (requires active device admin; irreversible). */
+    public void wipeData() {
+        mainHandler.post(() -> {
+            try {
+                DevicePolicyManager dpm = devicePolicyManager();
+                if (dpm != null) dpm.wipeData(0);
+            } catch (Exception e) {
+                Log.e(TAG, "wipeData failed", e);
+            }
+        });
+    }
+
+    /** Reboot the device (requires active device admin). */
+    public void reboot() {
+        mainHandler.post(() -> {
+            try {
+                DevicePolicyManager dpm = devicePolicyManager();
+                if (dpm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    dpm.reboot(deviceAdminComponent());
+                }
+            } catch (Exception e) {
+                Log.e(TAG, "reboot failed", e);
+            }
+        });
+    }
+
+    /** Reset the device password; payload {"password":"..","flags":0}. Returns "true"/"false". */
+    public String resetPassword(final String json) {
+        try {
+            JSONObject o = new JSONObject(json == null ? "{}" : json);
+            DevicePolicyManager dpm = devicePolicyManager();
+            if (dpm == null) return "false";
+            boolean ok = dpm.resetPassword(o.optString("password", ""), o.optInt("flags", 0));
+            return ok ? "true" : "false";
+        } catch (Exception e) {
+            Log.e(TAG, "resetPassword failed", e);
+            return "false";
+        }
+    }
+
+    /** Set the minimum password length policy. */
+    public void setPasswordMinimumLength(final int n) {
+        mainHandler.post(() -> {
+            try {
+                DevicePolicyManager dpm = devicePolicyManager();
+                if (dpm != null) dpm.setPasswordMinimumLength(deviceAdminComponent(), n);
+            } catch (Exception e) {
+                Log.e(TAG, "setPasswordMinimumLength failed", e);
+            }
+        });
+    }
+
+    /** Set the password quality policy. */
+    public void setPasswordQuality(final int quality) {
+        mainHandler.post(() -> {
+            try {
+                DevicePolicyManager dpm = devicePolicyManager();
+                if (dpm != null) dpm.setPasswordQuality(deviceAdminComponent(), quality);
+            } catch (Exception e) {
+                Log.e(TAG, "setPasswordQuality failed", e);
+            }
+        });
+    }
+
+    /** Set the maximum time to lock (ms) policy. */
+    public void setMaximumTimeToLock(final int ms) {
+        mainHandler.post(() -> {
+            try {
+                DevicePolicyManager dpm = devicePolicyManager();
+                if (dpm != null) dpm.setMaximumTimeToLock(deviceAdminComponent(), (long) ms);
+            } catch (Exception e) {
+                Log.e(TAG, "setMaximumTimeToLock failed", e);
+            }
+        });
+    }
+
+    /** Set the failed-passwords-for-wipe policy. */
+    public void setMaximumFailedPasswordsForWipe(final int n) {
+        mainHandler.post(() -> {
+            try {
+                DevicePolicyManager dpm = devicePolicyManager();
+                if (dpm != null) dpm.setMaximumFailedPasswordsForWipe(deviceAdminComponent(), n);
+            } catch (Exception e) {
+                Log.e(TAG, "setMaximumFailedPasswordsForWipe failed", e);
+            }
+        });
+    }
+
+    // MARK: - Background location -------------------------------------------------
+
+    private static final int BACKGROUND_LOCATION_REQUEST = 1004;
+    private boolean pendingBackgroundLocation = false;
+
+    /** True when ACCESS_BACKGROUND_LOCATION has been granted. */
+    public boolean hasBackgroundLocation() {
+        try {
+            return activity.checkSelfPermission("android.permission.ACCESS_BACKGROUND_LOCATION")
+                    == PackageManager.PERMISSION_GRANTED;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** Request ACCESS_BACKGROUND_LOCATION (ordered after foreground location). */
+    public void requestBackgroundLocation() {
+        mainHandler.post(() -> {
+            try {
+                if (hasBackgroundLocation()) {
+                    emitPermissionResult("background_location", true);
+                    return;
+                }
+                if (!hasLocationPermission()) {
+                    pendingBackgroundLocation = true;
+                    pendingLocationRequest = true;
+                    activity.requestPermissions(new String[]{
+                            "android.permission.ACCESS_FINE_LOCATION",
+                            "android.permission.ACCESS_COARSE_LOCATION"},
+                            LOCATION_PERMISSION_REQUEST);
+                    return;
+                }
+                pendingBackgroundLocation = true;
+                activity.requestPermissions(
+                        new String[]{"android.permission.ACCESS_BACKGROUND_LOCATION"},
+                        BACKGROUND_LOCATION_REQUEST);
+            } catch (Exception e) {
+                Log.e(TAG, "requestBackgroundLocation failed", e);
+            }
+        });
+    }
+
+    /** Start continuous background location updates via a foreground service. */
+    public void startLocationUpdates(final String json) {
+        mainHandler.post(() -> {
+            try {
+                long minTimeMs = 5000L;
+                float minDistanceM = 0f;
+                try {
+                    JSONObject o = new JSONObject(json == null ? "{}" : json);
+                    minTimeMs = o.optLong("minTimeMs", minTimeMs);
+                    minDistanceM = (float) o.optDouble("minDistanceM", minDistanceM);
+                } catch (Exception ignored) {
+                }
+                if (Build.VERSION.SDK_INT >= 33 && activity.checkSelfPermission(
+                        "android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+                    activity.requestPermissions(
+                            new String[]{"android.permission.POST_NOTIFICATIONS"}, 1005);
+                }
+                Intent i = new Intent(activity, AppkitLocationService.class);
+                i.setAction(AppkitLocationService.ACTION_START);
+                i.putExtra("minTimeMs", minTimeMs);
+                i.putExtra("minDistanceM", minDistanceM);
+                ContextCompat.startForegroundService(activity, i);
+            } catch (Exception e) {
+                Log.e(TAG, "startLocationUpdates failed", e);
+            }
+        });
+    }
+
+    /** Stop continuous background location updates. */
+    public void stopLocationUpdates() {
+        mainHandler.post(() -> {
+            try {
+                activity.stopService(new Intent(activity, AppkitLocationService.class));
+            } catch (Exception e) {
+                Log.e(TAG, "stopLocationUpdates failed", e);
+            }
+        });
     }
 }

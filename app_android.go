@@ -471,6 +471,97 @@ func (androidManager) RequestExactAlarmAccess() {
 	androidBridgeVoid("requestExactAlarmAccess")
 }
 
+// --- Notification access ----------------------------------------------------
+
+// NotificationAccessEnabled reports whether the notification listener is
+// enabled and connected.
+func (androidManager) NotificationAccessEnabled() bool {
+	return androidBridgeBool("notificationListenerConnected")
+}
+
+// RequestNotificationAccess opens Settings > Notification access.
+func (androidManager) RequestNotificationAccess() {
+	androidBridgeVoid("requestNotificationAccess")
+}
+
+// ActiveNotificationsJSON returns the currently-posted notifications as JSON.
+func (androidManager) ActiveNotificationsJSON() string {
+	s, _ := androidBridgeString("activeNotificationsJson")
+	return s
+}
+
+// --- Device administration --------------------------------------------------
+
+// DeviceAdminActive reports whether the appkit device admin is active.
+func (androidManager) DeviceAdminActive() bool { return androidBridgeBool("deviceAdminActive") }
+
+// RequestDeviceAdmin opens the system "Activate device admin" dialog.
+func (androidManager) RequestDeviceAdmin() { androidBridgeVoid("requestDeviceAdmin") }
+
+// RemoveDeviceAdmin deactivates the appkit device admin.
+func (androidManager) RemoveDeviceAdmin() { androidBridgeVoid("removeDeviceAdmin") }
+
+// LockNow locks the device immediately (requires an active device admin).
+func (androidManager) LockNow() { androidBridgeVoid("lockNow") }
+
+// WipeData performs a factory reset (requires an active device admin;
+// irreversible).
+func (androidManager) WipeData() { androidBridgeVoid("wipeData") }
+
+// Reboot reboots the device (requires an active device admin).
+func (androidManager) Reboot() { androidBridgeVoid("reboot") }
+
+// ResetPassword resets the device password (requires an active device admin).
+func (androidManager) ResetPassword(password string, flags int) bool {
+	payload, _ := json.Marshal(map[string]any{"password": password, "flags": flags})
+	s, _ := androidBridgeStringString("resetPassword", string(payload))
+	return s == "true"
+}
+
+// SetPasswordMinimumLength sets the minimum password length policy.
+func (androidManager) SetPasswordMinimumLength(n int) {
+	androidBridgeVoidInt("setPasswordMinimumLength", n)
+}
+
+// SetPasswordQuality sets the password quality policy.
+func (androidManager) SetPasswordQuality(quality int) {
+	androidBridgeVoidInt("setPasswordQuality", quality)
+}
+
+// SetMaximumTimeToLock sets the maximum time to lock (ms) policy.
+func (androidManager) SetMaximumTimeToLock(ms int) {
+	androidBridgeVoidInt("setMaximumTimeToLock", ms)
+}
+
+// SetMaximumFailedPasswordsForWipe sets the failed-passwords-for-wipe policy.
+func (androidManager) SetMaximumFailedPasswordsForWipe(n int) {
+	androidBridgeVoidInt("setMaximumFailedPasswordsForWipe", n)
+}
+
+// --- Background location ----------------------------------------------------
+
+// HasBackgroundLocation reports whether ACCESS_BACKGROUND_LOCATION is granted.
+func (androidManager) HasBackgroundLocation() bool {
+	return androidBridgeBool("hasBackgroundLocation")
+}
+
+// RequestBackgroundLocation requests ACCESS_BACKGROUND_LOCATION (after
+// foreground location has been granted).
+func (androidManager) RequestBackgroundLocation() {
+	androidBridgeVoid("requestBackgroundLocation")
+}
+
+// StartLocationUpdates starts continuous background location updates.
+// json: {"minTimeMs":5000,"minDistanceM":0}.
+func (androidManager) StartLocationUpdates(jsonPayload string) {
+	androidBridgeVoidString("startLocationUpdates", jsonPayload)
+}
+
+// StopLocationUpdates stops continuous background location updates.
+func (androidManager) StopLocationUpdates() {
+	androidBridgeVoid("stopLocationUpdates")
+}
+
 // This file maps the Android OS lifecycle and system signals (battery, network,
 // theme, screen lock, low memory) to typed appkit application events. The
 // Android system-event receivers in MainActivity deliver them through the JNI
