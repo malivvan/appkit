@@ -156,10 +156,19 @@ var permissionCatalog = []AndroidPermission{
 		Notes: "Android 13+ runtime permission for notifications/foreground-service prompt.",
 	},
 	{
-		Key: "background_location", Manifest: []string{"ACCESS_BACKGROUND_LOCATION"},
-		Entries:    []AndroidPermissionEntry{permEntry("ACCESS_BACKGROUND_LOCATION")},
+		Key: "background_location",
+		// A location-typed foreground service is required for background location
+		// on Android 14+, so pull in the matching foreground-service permissions
+		// alongside ACCESS_BACKGROUND_LOCATION (deduplicated with the
+		// foreground_service key when both are enabled).
+		Manifest: []string{"ACCESS_BACKGROUND_LOCATION", "FOREGROUND_SERVICE", "FOREGROUND_SERVICE_LOCATION"},
+		Entries: []AndroidPermissionEntry{
+			permEntry("ACCESS_BACKGROUND_LOCATION"),
+			permEntry("FOREGROUND_SERVICE"),
+			permEntry("FOREGROUND_SERVICE_LOCATION"),
+		},
 		Protection: AndroidPermissionDangerous, Runtime: true,
-		Notes: "API 29+ background location; request after foreground location is granted.",
+		Notes: "API 29+ background location; request after foreground location is granted; needs a location-typed foreground service on API 34+.",
 	},
 	{
 		Key:      "foreground_service",

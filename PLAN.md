@@ -33,7 +33,39 @@
       service type; the system keeps the process alive while the tunnel is up._
 - [x] **Phase 4 — FCM finishing**: topics + docs + optional `fcm/` server module.
 - [x] **Cross-cutting**: MCP tool catalog, README docs, `cmd_perm` hints.
-- [ ] **Final review**: compare against plan, fix gaps, run full verification, final commit.
+- [x] **Final review**: compare against plan, fix gaps, run full verification, final commit.
+
+### Review notes (gaps found and fixed during final review)
+
+- **`background_location` needed the foreground-service permissions.** The
+  `background_location` key declares `AppkitLocationService` (a `location`-typed
+  foreground service) but previously did not pull in `FOREGROUND_SERVICE` /
+  `FOREGROUND_SERVICE_LOCATION`, so enabling it without `foreground_service`
+  would crash `startForeground` on API 34+. The catalog entry now includes both
+  (deduplicated with the `foreground_service` key) and a test locks it in.
+- **`HasBackgroundLocation` on API < 29**: there is no separate background
+  grant before Android 10, so the check now falls back to foreground location
+  instead of misreporting `false`.
+- **Location service robustness**: `startForeground` in `AppkitLocationService`
+  is wrapped so a missing permission stops the service cleanly instead of
+  crashing the process.
+- **VPN notification (deviation from §4.1)**: `AppkitVpnService` posts a regular
+  ongoing notification via `NotificationManager` rather than calling
+  `startForeground`, because a `VpnService` has no API-34 foreground-service
+  type; the system keeps the process alive while the tunnel is established.
+- **Demo (§5.3) intentionally left unchanged**: the plan marks it optional and
+  warns against enabling sensitive keys in the default demo (Play Protect).
+- **Optional FCM server module** is added as its own module (`fcm/`, with
+  `make fcm-build`/`make fcm-test`) so `make check-imports` stays green for the
+  library and `./cmd` modules.
+
+**Verification run:** `gofmt -l .`, `go vet ./...`, `go test -short ./...`,
+`go test -run 'Script|Bridge' -count=1 .`, `go test ./android/`, `make bench`,
+`make check-imports`, `make cross cross-bsd`, `make cross-android`,
+`make cmd-build cmd-vet cmd-test`, `make fcm-build fcm-test` all pass. The only
+test that fails in this environment is the pre-existing desktop GTK
+`TestCreationTimeGeometry` (no display / `xvfb-run` unavailable), unrelated to
+the Android changes.
 
 ---
 

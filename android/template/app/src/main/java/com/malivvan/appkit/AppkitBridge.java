@@ -2685,6 +2685,10 @@ public class AppkitBridge {
     /** True when ACCESS_BACKGROUND_LOCATION has been granted. */
     public boolean hasBackgroundLocation() {
         try {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                // Before API 29 there is no separate background-location grant.
+                return hasLocationPermission();
+            }
             return activity.checkSelfPermission("android.permission.ACCESS_BACKGROUND_LOCATION")
                     == PackageManager.PERMISSION_GRANTED;
         } catch (Exception e) {

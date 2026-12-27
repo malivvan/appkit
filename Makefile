@@ -1,4 +1,4 @@
-.PHONY: all build vet test test-short cover bench lint lint-bsd cross cross-bsd cross-android dist js-check check-imports fmt tidy demo demo-apk demo-pack clean cmd-build cmd-vet cmd-test cmd-lint
+.PHONY: all build vet test test-short cover bench lint lint-bsd cross cross-bsd cross-android dist js-check check-imports fmt tidy demo demo-apk demo-pack clean cmd-build cmd-vet cmd-test cmd-lint fcm-build fcm-test
 
 all: build vet test check-imports cross cross-android js-check cmd-build cmd-vet cmd-test
 
@@ -41,6 +41,14 @@ cmd-test:
 
 cmd-lint:
 	cd cmd && golangci-lint run ./...
+
+# The ./fcm server-side sending helper is its own Go module (fcm/go.mod) because
+# it depends on net/http via google.golang.org/api, which the library forbids.
+fcm-build:
+	cd fcm && go build ./...
+
+fcm-test:
+	cd fcm && go test ./...
 
 cross: cross-bsd
 	GOOS=windows GOARCH=amd64 go build ./...

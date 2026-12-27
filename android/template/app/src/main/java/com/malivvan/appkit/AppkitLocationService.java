@@ -42,7 +42,13 @@ public class AppkitLocationService extends android.app.Service {
             stopSelf();
             return START_NOT_STICKY;
         }
-        startForegroundWithNotification();
+        try {
+            startForegroundWithNotification();
+        } catch (Exception e) {
+            Log.e(TAG, "startForeground failed", e);
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         long minTimeMs = DEFAULT_INTERVAL_MS;
         float minDistanceM = DEFAULT_DISTANCE_M;
         if (intent != null) {

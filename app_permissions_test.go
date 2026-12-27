@@ -49,6 +49,22 @@ func TestPermissionUseXMLSpecialKeys(t *testing.T) {
 	}
 }
 
+func TestBackgroundLocationIncludesForegroundServicePermissions(t *testing.T) {
+	xml, err := AndroidPermissionUseXML([]string{"background_location"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{
+		`android:name="android.permission.ACCESS_BACKGROUND_LOCATION"`,
+		`android:name="android.permission.FOREGROUND_SERVICE"`,
+		`android:name="android.permission.FOREGROUND_SERVICE_LOCATION"`,
+	} {
+		if !strings.Contains(xml, line) {
+			t.Errorf("background_location manifest missing %q:\n%s", line, xml)
+		}
+	}
+}
+
 func TestPermissionRegularSetIsDefault(t *testing.T) {
 	got := AndroidPermissionDefaultKeys()
 	want := map[string]bool{"internet": true, "network_state": true, "wifi_state": true, "vibrate": true, "wake_lock": true}
