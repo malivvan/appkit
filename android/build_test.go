@@ -1,6 +1,7 @@
 package android
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -209,5 +210,32 @@ func TestCleanAndGenerateOnlyInvalid(t *testing.T) {
 	bad.AppID = "nope"
 	if _, err := GenerateOnly(bad, root); err == nil {
 		t.Error("expected validation error for bad app_id")
+	}
+}
+
+func TestOverlayKeyRespectsGoDir(t *testing.T) {
+	root := t.TempDir()
+	cfg := Default()
+	cfg.Go.Dir = "example"
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	proj, err := generate(cfg, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(proj.Overlay)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ov struct {
+		Replace map[string]string `json:"Replace"`
+	}
+	if err := json.Unmarshal(data, &ov); err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(root, "example", "main_android.gen.go")
+	if _, ok := ov.Replace[want]; !ok {
+		t.Errorf("overlay keys = %v, want key %q", ov.Replace, want)
 	}
 }

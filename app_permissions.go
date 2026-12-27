@@ -46,7 +46,7 @@ func permEntry(name string) AndroidPermissionEntry {
 }
 
 // permissionCatalog is the authoritative permission set. Keys are stable and appear in
-// droidkit.yml; they are the only values `droidkit perm` accepts.
+// appkit.yml; they are the only values `appkit perm` accepts.
 var permissionCatalog = []AndroidPermission{
 	{
 		Key: "location", Manifest: []string{"ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION"},
@@ -299,7 +299,7 @@ func AndroidPermissionNormalize(keys []string) ([]string, error) {
 			continue
 		}
 		if !AndroidPermissionKnown(k) {
-			return nil, fmt.Errorf("unknown permission %q (run `droidkit perm list` for valid keys)", k)
+			return nil, fmt.Errorf("unknown permission %q (run `appkit perm list` for valid keys)", k)
 		}
 		if seen[k] {
 			continue
@@ -424,7 +424,7 @@ func AndroidPermissionRemove(keys []string, key string) []string {
 	return out
 }
 
-// AndroidPermissionPreset is a named bundle of permission keys (used by `droidkit perm
+// AndroidPermissionPreset is a named bundle of permission keys (used by `appkit perm
 // add --preset <name>`).
 type AndroidPermissionPreset struct {
 	Name        string

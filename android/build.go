@@ -132,11 +132,18 @@ func generate(cfg *Config, rootDir string) (*Project, error) {
 	if err != nil {
 		return nil, err
 	}
+	goDir := cfg.Go.Dir
+	if goDir == "" {
+		goDir = "."
+	}
+	// The overlay replaces a virtual main_android.gen.go inside the Go package
+	// directory (rootDir/goDir) so the init() that registers main is compiled
+	// into the user's main package without touching their repo.
 	overlay := struct {
 		Replace map[string]string `json:"Replace"`
 	}{
 		Replace: map[string]string{
-			filepath.Join(absRoot, "main_android.gen.go"): absGen,
+			filepath.Join(absRoot, goDir, "main_android.gen.go"): absGen,
 		},
 	}
 	ovData, err := json.MarshalIndent(overlay, "", "  ")

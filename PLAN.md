@@ -1,8 +1,8 @@
 # PLAN — Android backend + Android build tool for appkit
 
 > Executor: an agent running under Reasonix.
-> Goal: port the external Android toolkit (https://github.com/malivvan/droidkit —
-> the name is retired on integration) in its entirety into `github.com/malivvan/appkit`,
+> Goal: port the external Android toolkit in its entirety into
+> `github.com/malivvan/appkit`,
 > so appkit gains a native Android WebView backend (a fourth backend alongside
 > darwin/linux+bsd/windows) plus an Android build tool. The Android API mirrors the
 > existing appkit `App`/`View` API, and the number of new sub-packages is minimized.
@@ -135,7 +135,7 @@ Same Go types/signatures as desktop (parity is automatic); Android-specific beha
 - [x] **Phase 5** — Java template renames + JNI protocol tweak + `example/` (example module builds/vets).
 - [x] **Phase 6** — Makefile (`cross-android`) / CI (android build + import gate) / build matrix.
 - [x] **Phase 7** — README + final verification (all DoD checks pass).
-- [ ] **Review** — full diff vs plan, fix gaps/bugs, final commit.
+- [x] **Review** — full diff vs plan, fix gaps/bugs, final commit.
 
 ### Phase notes / detailed guidance
 

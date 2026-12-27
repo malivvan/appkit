@@ -278,7 +278,7 @@ func cmdPerm(args []string) error {
 		}
 		Success("enabled: " + Cyan(strings.Join(keys, ", ")))
 		if appkit.AndroidPermissionHas(keys, "accessibility") {
-			Warning("enable the accessibility service in Settings > Accessibility > Droidkit remote control service")
+			Warning("enable the accessibility service in Settings > Accessibility > Appkit remote control service")
 		}
 		return nil
 	case "remove":
