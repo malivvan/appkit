@@ -1243,8 +1243,7 @@ func (w *webview) onMessage(body string) {
 	})
 }
 
-func (w *webview) resolve(id string, status int, resultJSON string) {
-	js := replyScript(id, status, resultJSON)
+func (w *webview) evalReplyBatch(js string) {
 	w.Dispatch(func() { w.Eval(js) })
 }
 
@@ -1778,6 +1777,9 @@ type webview struct {
 	installedScriptIDs []string
 	events             *events
 	calls              workQueue
+	replies            replyQueue
+	replyOnce          sync.Once
+	replyWake          chan struct{}
 
 	eventsGlobal string
 

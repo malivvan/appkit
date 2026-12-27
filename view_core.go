@@ -691,6 +691,7 @@ func (a *App) showInitialView(view *View) error {
 	if platformViewShown != nil {
 		platformViewShown(view)
 	}
+	s.startIcons(w)
 	return nil
 }
 

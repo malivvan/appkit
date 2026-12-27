@@ -10,6 +10,7 @@ import androidx.webkit.WebViewAssetLoader;
 
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -21,6 +22,17 @@ import java.util.Map;
 public class AppkitPathHandler implements WebViewAssetLoader.PathHandler {
     private static final String TAG = "AppkitPathHandler";
     private static final boolean DEBUG = BuildConfig.DEBUG;
+    private static final Map<String, String> BASE_HEADERS = createBaseHeaders();
+
+    private static Map<String, String> createBaseHeaders() {
+        Map<String, String> headers = new HashMap<>();
+        headers.put("Access-Control-Allow-Origin", "*");
+        headers.put("Cache-Control", "no-cache");
+        headers.put("Cross-Origin-Opener-Policy", "same-origin");
+        headers.put("Cross-Origin-Embedder-Policy", "require-corp");
+        headers.put("Cross-Origin-Resource-Policy", "same-origin");
+        return Collections.unmodifiableMap(headers);
+    }
 
     private final AppkitBridge bridge;
 
@@ -54,14 +66,10 @@ public class AppkitPathHandler implements WebViewAssetLoader.PathHandler {
         // desktop backends so SharedArrayBuffer / crossOriginIsolated work in the
         // Android WebView too.
         InputStream inputStream = new ByteArrayInputStream(data);
-        Map<String, String> headers = new HashMap<>();
-        headers.put("Access-Control-Allow-Origin", "*");
-        headers.put("Cache-Control", "no-cache");
-        headers.put("Cross-Origin-Opener-Policy", "same-origin");
-        headers.put("Cross-Origin-Embedder-Policy", "require-corp");
-        headers.put("Cross-Origin-Resource-Policy", "same-origin");
         String csp = bridge.getCSP();
+        Map<String, String> headers = BASE_HEADERS;
         if (csp != null && !csp.isEmpty()) {
+            headers = new HashMap<>(BASE_HEADERS);
             headers.put("Content-Security-Policy", csp);
         }
 

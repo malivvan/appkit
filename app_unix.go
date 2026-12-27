@@ -451,3 +451,38 @@ func unquoteDesktopToken(s string) string {
 // determined cheaply; the OS package manager owns updates, so an empty string
 // means the minimum-version check is skipped.
 func platformWebViewVersion() string { return "" }
+
+// applyGPUProfile configures the minimal platform workaround for the detected
+// GPU before the GTK/WebKit stack is loaded. NVIDIA needs explicit sync
+// disabled for WebKitGTK's DMABuf renderer; appkit never disables the DMABuf
+// renderer or compositing globally. APPKIT_GPU_PROFILE overrides detection
+// ("auto", "nvidia", "amd", "intel" or "none").
+func applyGPUProfile() {
+	configureGPUEnv(os.Getenv, os.Setenv, detectGPU)
+}
+
+func configureGPUEnv(getenv func(string) string, setenv func(string, string) error, detected func(string) bool) {
+	profile := strings.ToLower(strings.TrimSpace(getenv("APPKIT_GPU_PROFILE")))
+	if profile == "" || profile == "auto" {
+		if detected("nvidia") {
+			profile = "nvidia"
+		} else {
+			profile = "none"
+		}
+	}
+	if profile == "nvidia" && getenv("__NV_DISABLE_EXPLICIT_SYNC") == "" {
+		_ = setenv("__NV_DISABLE_EXPLICIT_SYNC", "1")
+	}
+}
+
+func detectGPU(name string) bool {
+	if name != "nvidia" {
+		return false
+	}
+	for _, path := range []string{"/proc/driver/nvidia/version", "/dev/nvidiactl", "/dev/nvidia0"} {
+		if _, err := os.Stat(path); err == nil {
+			return true
+		}
+	}
+	return false
+}

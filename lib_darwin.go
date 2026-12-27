@@ -184,6 +184,9 @@ type webview struct {
 	userScriptSrcs []string
 	events         *events
 	calls          workQueue
+	replies        replyQueue
+	replyOnce      sync.Once
+	replyWake      chan struct{}
 
 	eventsGlobal string
 
@@ -1497,8 +1500,7 @@ func (w *webview) setEdgeCursor(edge string) {
 	})
 }
 
-func (w *webview) resolve(id string, status int, resultJSON string) {
-	js := replyScript(id, status, resultJSON)
+func (w *webview) evalReplyBatch(js string) {
 	dispatchMain(func() { autorelease(func() { w.Eval(js) }) })
 }
 

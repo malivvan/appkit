@@ -64,6 +64,9 @@ type webview struct {
 	bindings       map[string]binding
 	events         *events
 	calls          workQueue
+	replies        replyQueue
+	replyOnce      sync.Once
+	replyWake      chan struct{}
 	eventsGlobal   string
 	onReady        func()
 	onReadyFired   bool
@@ -80,6 +83,7 @@ func (w *webview) BindBatch([]bindItem) error { return ErrUnsupported }
 func (w *webview) Unbind(string) error        { return ErrUnsupported }
 func (w *webview) Init(string)                {}
 func (w *webview) Eval(string)                {}
+func (w *webview) evalReplyBatch(string)      {}
 func (w *webview) Dispatch(f func())          { f() }
 func (w *webview) Navigate(string)            {}
 func (w *webview) Window() unsafe.Pointer     { return nil }

@@ -397,13 +397,13 @@ assert(window.flatConst === 42, 'scalar constant bound at the top level');
   assert(read && typeof read.then === 'function', 'property read returns a promise');
   let m = posts[posts.length - 1];
   assert(m.method === 'app.size\x00get' && m.params.length === 0, 'getter dispatched with no arguments');
-  window.__webview__.onReply(m.id, 0, JSON.stringify('7px'));
+  window.__webview__.onReply(m.id, 0, '7px');
   assert((await read) === '7px', 'awaiting a property read fetches the getter value');
 
   getDesc.set('9px');
   m = posts[posts.length - 1];
   assert(m.method === 'app.size\x00set' && m.params[0] === '9px', 'assignment dispatches the setter');
-  window.__webview__.onReply(m.id, 0, JSON.stringify(null));
+  window.__webview__.onReply(m.id, 0, null);
 
   // A plain bound function doubles as a getter: await window.name calls it
   // with no arguments and resolves to its result; calling it still works.
@@ -411,7 +411,7 @@ assert(window.flatConst === 42, 'scalar constant bound at the top level');
   const tick = (async () => await window.clock)(); // .then runs on a microtask
   setTimeout(function() {
     const c = posts[posts.length - 1];
-    window.__webview__.onReply(c.id, 0, JSON.stringify(1234));
+    window.__webview__.onReply(c.id, 0, 1234);
   }, 0);
   assert((await tick) === 1234, 'await window.clock resolves the no-arg call result');
   assert(typeof window.clock === 'function', 'the bound name stays callable');
@@ -435,7 +435,7 @@ assert(window.flatConst === 42, 'scalar constant bound at the top level');
 
   const after = getDesc.get();
   const am = posts[posts.length - 1];
-  window.__webview__.onReply(am.id, 0, JSON.stringify('frozen-yet-live'));
+  window.__webview__.onReply(am.id, 0, 'frozen-yet-live');
   assert((await after) === 'frozen-yet-live', 'accessor reads keep working after the namespace froze');
 
   // One-sided accessors: an empty key means the side is not exposed. A
@@ -464,12 +464,12 @@ assert(window.flatConst === 42, 'scalar constant bound at the top level');
   const called = logDesc.get()('via call');
   let lm = posts[posts.length - 1];
   assert(lm.method === 'logger' && lm.params[0] === 'via call', 'calling the setter dispatches it');
-  window.__webview__.onReply(lm.id, 0, JSON.stringify('called:via call'));
+  window.__webview__.onReply(lm.id, 0, 'called:via call');
   assert((await called) === 'called:via call', 'call result resolved');
   const assigned = logDesc.set('via assign'); // what window.logger = v runs
   lm = posts[posts.length - 1];
   assert(lm.method === 'logger' && lm.params[0] === 'via assign', 'assignment dispatches the setter');
-  window.__webview__.onReply(lm.id, 0, JSON.stringify('assigned:via assign'));
+  window.__webview__.onReply(lm.id, 0, 'assigned:via assign');
   assert((await assigned) === 'assigned:via assign', 'assignment resolves to the setter result');
   assert(typeof window.logger === 'function', 'the name still reads as a callable function');
 

@@ -491,6 +491,9 @@ type webview struct {
 	bindings       map[string]binding
 	events         *events
 	calls          workQueue
+	replies        replyQueue
+	replyOnce      sync.Once
+	replyWake      chan struct{}
 	eventsGlobal   string
 	onReady        func()
 	onReadyFired   bool
@@ -628,8 +631,7 @@ func (w *webview) onMessage(body string) {
 	})
 }
 
-func (w *webview) resolve(id string, status int, resultJSON string) {
-	js := replyScript(id, status, resultJSON)
+func (w *webview) evalReplyBatch(js string) {
 	w.Eval(js)
 }
 

@@ -68,6 +68,9 @@ jobs:
       - name: Run unit tests with the race detector
         run: go test -race -covermode atomic -coverprofile=covprofile ./...
 
+      - name: Benchmarks (smoke)
+        run: make bench
+
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v5
         with:

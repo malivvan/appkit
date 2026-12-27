@@ -23,6 +23,7 @@ import android.provider.OpenableColumns;
 import android.util.Base64;
 import android.util.Log;
 import android.webkit.ConsoleMessage;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebChromeClient.FileChooserParams;
@@ -141,10 +142,17 @@ public class MainActivity extends AppCompatActivity {
         settings.setAllowUniversalAccessFromFileURLs(false);
         settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        settings.setRenderPriority(WebSettings.RenderPriority.HIGH);
 
         // Enable debugging in debug builds
         if (DEBUG) {
             WebView.setWebContentsDebuggingEnabled(true);
+        }
+
+        // Keep the renderer alive while the view is visible; when it is hidden
+        // the system may reclaim it, which onRenderProcessGone handles below.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_BOUND, true);
         }
 
         // Set up asset loader for serving local assets
@@ -223,6 +231,15 @@ public class MainActivity extends AppCompatActivity {
                 // Now that JS listeners are mounted, push a snapshot of the
                 // current battery / network / theme so the UI starts populated.
                 emitSystemSnapshot();
+            }
+
+            @Override
+            public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                Log.w(TAG, "WebView renderer gone (didCrash=" + detail.didCrash() + "); recreating");
+                if (!MainActivity.this.isFinishing() && !MainActivity.this.isDestroyed()) {
+                    new android.os.Handler(android.os.Looper.getMainLooper()).post(MainActivity.this::recreate);
+                }
+                return true;
             }
         });
 

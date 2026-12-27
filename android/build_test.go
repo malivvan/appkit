@@ -760,15 +760,22 @@ func TestGenerateIncludesSecurityHooks(t *testing.T) {
 		t.Fatal(err)
 	}
 	checks := map[string][]string{
+		filepath.Join("app", "src", "main", "AndroidManifest.xml"): {
+			`android:hardwareAccelerated="true"`,
+		},
 		filepath.Join("app", "src", "main", "java", "com", "malivvan", "appkit", "MainActivity.java"): {
 			"shouldOverrideUrlLoading",
 			"removeJavascriptInterface",
 			"setAllowFileAccessFromFileURLs",
 			"setAllowUniversalAccessFromFileURLs",
+			"setRenderPriority",
+			"setRendererPriorityPolicy",
+			"onRenderProcessGone",
 		},
 		filepath.Join("app", "src", "main", "java", "com", "malivvan", "appkit", "AppkitPathHandler.java"): {
 			"Content-Security-Policy",
 			"bridge.getCSP()",
+			"BASE_HEADERS",
 		},
 		filepath.Join("app", "src", "main", "java", "com", "malivvan", "appkit", "AppkitBridge.java"): {
 			"getCSP",

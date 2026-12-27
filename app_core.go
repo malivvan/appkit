@@ -89,17 +89,24 @@ type appSetup struct {
 }
 
 type appRuntime struct {
-	cfg     appSetup
-	initErr error
+	cfg appSetup
+
+	engineOnce sync.Once
+	engineErr  error
 
 	startOnce   sync.Once
 	startErr    error
 	releaseInst func()
 
-	trayIcon []byte
+	iconsMu      sync.Mutex
+	iconsStarted bool
+	iconsReady   chan struct{}
+	trayIcon     []byte
+
 	windows  int32
 	exitOnce sync.Once
 	exitFlag int32
+	pumping  atomic.Bool
 
 	viewsMu sync.Mutex
 	views   map[*View]bool
@@ -130,34 +137,80 @@ func (a *App) begin() (*appRuntime, error) {
 	}
 	a.scopeOnce.Do(func() {
 		s := &appRuntime{cfg: snapshotSetup(a)}
-		s.initErr = ensureInit()
 		a.scope = s
 		activeRuntime.Store(s)
 	})
-	if a.scope.initErr != nil {
-		return nil, a.scope.initErr
-	}
 	return a.scope, nil
+}
+
+// ensureEngine initializes the platform web engine once. It is deferred from
+// begin() so non-window services (clipboard, notifications, open/reveal) do not
+// pay the engine load cost before the first window is shown.
+func (s *appRuntime) ensureEngine() error {
+	s.engineOnce.Do(func() { s.engineErr = ensureInit() })
+	return s.engineErr
 }
 
 func (a *App) start(s *appRuntime) error {
 	s.startOnce.Do(func() {
+		if err := s.ensureEngine(); err != nil {
+			s.startErr = err
+			return
+		}
 		release, err := claimPrimaryInstance(&s.cfg)
 		if err != nil {
 			s.startErr = err
 			return
 		}
 		s.releaseInst = release
+	})
+	return s.startErr
+}
+
+// startIcons installs the app icon and prepares the tray icon off the startup
+// path. PNG decoding/scaling runs on a background goroutine; the native icon
+// call is dispatched to the view's UI loop.
+func (s *appRuntime) startIcons(w *webview) {
+	s.iconsMu.Lock()
+	if s.iconsStarted {
+		s.iconsMu.Unlock()
+		return
+	}
+	s.iconsStarted = true
+	ready := make(chan struct{})
+	s.iconsReady = ready
+	s.iconsMu.Unlock()
+	go func() {
+		defer close(ready)
 		icon := s.cfg.Icon
 		if len(icon) == 0 {
 			icon = embeddedIcon
 		}
-		_ = setAppIcon(icon, s.cfg.Name)
 		if s.cfg.Tray != nil {
 			s.trayIcon = scaleIconPNG(icon, trayIconSize)
 		}
-	})
-	return s.startErr
+		if w != nil {
+			w.Dispatch(func() { _ = setAppIcon(icon, s.cfg.Name) })
+		}
+	}()
+}
+
+// trayIconForWait waits for the asynchronous tray-icon preparation when a view
+// was shown, or scales the icon synchronously for Wait-without-Show.
+func (s *appRuntime) trayIconForWait() []byte {
+	s.iconsMu.Lock()
+	started := s.iconsStarted
+	ready := s.iconsReady
+	s.iconsMu.Unlock()
+	if started {
+		<-ready
+		return s.trayIcon
+	}
+	icon := s.cfg.Icon
+	if len(icon) == 0 {
+		icon = embeddedIcon
+	}
+	return scaleIconPNG(icon, trayIconSize)
 }
 
 // Wait blocks in the UI loop until the app exits: on App.Quit, or when the last
@@ -172,14 +225,16 @@ func (a *App) Wait() error {
 		return err
 	}
 	if s.cfg.Tray != nil {
-		if err := tray.Set(s.cfg.ID, s.trayIcon, *s.cfg.Tray); err != nil {
+		if err := tray.Set(s.cfg.ID, s.trayIconForWait(), *s.cfg.Tray); err != nil {
 			return fmt.Errorf("appkit: tray: %w", err)
 		}
 		defer tray.Remove()
 	}
+	s.pumping.Store(true)
 	for atomic.LoadInt32(&s.exitFlag) == 0 {
 		pumpUI()
 	}
+	s.pumping.Store(false)
 	if s.releaseInst != nil {
 		s.releaseInst()
 		s.releaseInst = nil
@@ -213,7 +268,9 @@ func (s *appRuntime) handleWindowClosed() {
 func (s *appRuntime) signalExit() {
 	s.exitOnce.Do(func() {
 		atomic.StoreInt32(&s.exitFlag, 1)
-		wakeUI()
+		if s.pumping.Load() {
+			wakeUI()
+		}
 	})
 }
 
@@ -275,7 +332,11 @@ func (a *App) Paste() ([]byte, error) {
 // Backend reports the identifier of the loaded engine (for example
 // "webkit2gtk-4.1"), or "" if initialisation failed.
 func (a *App) Backend() string {
-	if _, err := a.begin(); err != nil {
+	s, err := a.begin()
+	if err != nil {
+		return ""
+	}
+	if err := s.ensureEngine(); err != nil {
 		return ""
 	}
 	return platformBackend()

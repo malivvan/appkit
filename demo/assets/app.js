@@ -393,6 +393,19 @@ async function runSelfTest() {
     return v;
   });
 
+  // Performance smoke: a burst of awaited bridge calls must finish well within
+  // a generous bound; catches gross bridge regressions without being flaky.
+  await step('bridge burst (perf smoke)', async () => {
+    const t0 = performance.now();
+    for (let i = 0; i < 100; i++) {
+      const v = await window.demoAdd(i, 1);
+      if (v !== i + 1) throw new Error(`demoAdd(${i},1)=${v}`);
+    }
+    const ms = performance.now() - t0;
+    if (ms > 5000) throw new Error(`100 bridge calls took ${ms.toFixed(0)}ms`);
+    return `100 calls in ${ms.toFixed(1)}ms`;
+  });
+
   // Bind forms: the frozen constant, the function-as-getter (callable AND
   // awaitable), and the readable/writable accessor pair.
   await step('bind: constant is frozen', async () => {

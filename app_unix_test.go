@@ -311,3 +311,50 @@ func TestAutostartDesktopExecPath(t *testing.T) {
 		}
 	}
 }
+
+func TestConfigureGPUEnv(t *testing.T) {
+	newEnv := func() (map[string]string, func(string) string, func(string, string) error) {
+		env := map[string]string{}
+		return env, func(k string) string { return env[k] }, func(k, v string) error { env[k] = v; return nil }
+	}
+
+	// Auto detection without NVIDIA sets nothing.
+	env, get, set := newEnv()
+	configureGPUEnv(get, set, func(string) bool { return false })
+	if env["__NV_DISABLE_EXPLICIT_SYNC"] != "" {
+		t.Fatalf("non-NVIDIA set the NVIDIA flag: %v", env)
+	}
+
+	// Detected NVIDIA sets only the narrow flag and never the blanket
+	// CPU-compositing workarounds.
+	env, get, set = newEnv()
+	configureGPUEnv(get, set, func(name string) bool { return name == "nvidia" })
+	if env["__NV_DISABLE_EXPLICIT_SYNC"] != "1" {
+		t.Fatalf("NVIDIA detection did not set __NV_DISABLE_EXPLICIT_SYNC: %v", env)
+	}
+	if env["WEBKIT_DISABLE_DMABUF_RENDERER"] != "" || env["WEBKIT_DISABLE_COMPOSITING_MODE"] != "" {
+		t.Fatalf("blanket CPU-compositing workaround must never be set: %v", env)
+	}
+
+	// Explicit profile overrides detection in both directions.
+	env, get, set = newEnv()
+	env["APPKIT_GPU_PROFILE"] = "none"
+	configureGPUEnv(get, set, func(string) bool { return true })
+	if env["__NV_DISABLE_EXPLICIT_SYNC"] != "" {
+		t.Fatalf("APPKIT_GPU_PROFILE=none still set the flag: %v", env)
+	}
+	env, get, set = newEnv()
+	env["APPKIT_GPU_PROFILE"] = "nvidia"
+	configureGPUEnv(get, set, func(string) bool { return false })
+	if env["__NV_DISABLE_EXPLICIT_SYNC"] != "1" {
+		t.Fatalf("forced NVIDIA profile did not set the flag: %v", env)
+	}
+
+	// An existing user value wins.
+	env, get, set = newEnv()
+	env["__NV_DISABLE_EXPLICIT_SYNC"] = "0"
+	configureGPUEnv(get, set, func(string) bool { return true })
+	if env["__NV_DISABLE_EXPLICIT_SYNC"] != "0" {
+		t.Fatalf("existing __NV_DISABLE_EXPLICIT_SYNC was overwritten: %v", env)
+	}
+}

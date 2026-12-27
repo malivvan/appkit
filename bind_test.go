@@ -442,7 +442,7 @@ if (posts.length !== 1 || posts[0].method !== 'api.ping') {
   console.error('unexpected posts: ' + JSON.stringify(posts));
   process.exit(1);
 }
-window.__webview__.onReply(posts[0].id, 0, JSON.stringify('pong'));
+window.__webview__.onReply(posts[0].id, 0, 'pong');
 pending.then(function(v) {
   if (v !== 'pong') { process.exit(1); }
   console.log('PASS');

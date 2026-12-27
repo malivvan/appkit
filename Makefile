@@ -1,4 +1,4 @@
-.PHONY: all build vet test test-short cover lint lint-bsd cross cross-bsd cross-android dist js-check check-imports fmt tidy demo demo-apk demo-pack clean cmd-build cmd-vet cmd-test cmd-lint
+.PHONY: all build vet test test-short cover bench lint lint-bsd cross cross-bsd cross-android dist js-check check-imports fmt tidy demo demo-apk demo-pack clean cmd-build cmd-vet cmd-test cmd-lint
 
 all: build vet test check-imports cross cross-android js-check cmd-build cmd-vet cmd-test
 
@@ -17,6 +17,9 @@ test-short:
 cover:
 	go test -coverprofile=coverage.out ./...
 	go tool cover -func=coverage.out | tail -1
+
+bench:
+	go test -short -run '^$$' -bench . -benchtime=1x .
 
 lint:
 	golangci-lint run ./...

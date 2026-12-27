@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 const initBridgeHead = `(function() {
@@ -77,6 +78,8 @@ const initBridgeTail = `)(message);
     Webview_.prototype.call = function(method) {
       return this._call(method, arguments, 1);
     };
+    // result is already a JS value: the Go side embeds marshaled JSON
+    // directly as an expression, so no JSON.parse round-trip is needed.
     Webview_.prototype.onReply = function(id, status, result) {
       var promise = _promises[id];
   // Settle-once: drop the entry so completed calls do not accumulate for
@@ -84,14 +87,6 @@ const initBridgeTail = `)(message);
       delete _promises[id];
       if (!promise) {
         return;
-      }
-      if (result !== undefined) {
-        try {
-          result = JSON.parse(result);
-        } catch (e) {
-          promise.reject(new Error("Failed to parse binding result as JSON"));
-          return;
-        }
       }
       if (status === 0) {
         promise.resolve(result);
@@ -394,12 +389,78 @@ func callBinding(fn func(id string, params json.RawMessage) (any, error), id str
 	return 0, string(data)
 }
 
-// replyScript builds the JS that settles one pending bridge promise. Every
-// backend resolves replies with the same script; building it by concatenation
-// avoids fmt's reflection overhead on each Go->JS response.
+// replyScript builds the statement that settles one pending bridge promise.
+// resultJSON is already valid JSON (json.Marshal output or jsonQuote) and JSON
+// literals are valid JS expressions, so it is embedded directly: no second
+// JSON encoding on Go and no JSON.parse on the page. Each statement ends with
+// ';' so several replies can be concatenated into one script.
 func replyScript(id string, status int, resultJSON string) string {
+	if resultJSON == "" {
+		resultJSON = "undefined"
+	}
 	return "window.__webview__.onReply(" + jsonQuote(id) + ", " +
-		strconv.Itoa(status) + ", " + jsonQuote(resultJSON) + ")"
+		strconv.Itoa(status) + ", " + resultJSON + ");"
+}
+
+// replyQueue coalesces Go->page replies produced by a burst of binding calls
+// so they are delivered in as few script evaluations as possible.
+type replyQueue struct {
+	mu        sync.Mutex
+	pending   strings.Builder
+	hasItems  bool
+	scheduled bool
+}
+
+// enqueue appends one reply statement and reports whether the caller must wake
+// the per-view reply loop.
+func (q *replyQueue) enqueue(script string) bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.pending.WriteString(script)
+	q.hasItems = true
+	if q.scheduled {
+		return false
+	}
+	q.scheduled = true
+	return true
+}
+
+// drain returns every queued reply statement as one script and resets the
+// queue. It returns "" when nothing is pending.
+func (q *replyQueue) drain() string {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if !q.hasItems {
+		q.scheduled = false
+		return ""
+	}
+	js := q.pending.String()
+	q.pending.Reset()
+	q.hasItems = false
+	q.scheduled = false
+	return js
+}
+
+// resolve queues one binding reply. A single per-view loop drains queued
+// replies and hands them to the engine together, so a burst of page->Go calls
+// costs one script evaluation while ordering stays FIFO.
+func (w *webview) resolve(id string, status int, resultJSON string) {
+	w.replyOnce.Do(func() {
+		w.replyWake = make(chan struct{}, 1)
+		go func() {
+			for range w.replyWake {
+				if js := w.replies.drain(); js != "" {
+					w.evalReplyBatch(js)
+				}
+			}
+		}()
+	})
+	if w.replies.enqueue(replyScript(id, status, resultJSON)) {
+		select {
+		case w.replyWake <- struct{}{}:
+		default:
+		}
+	}
 }
 
 func jsonQuote(msg string) string {

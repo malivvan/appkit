@@ -172,6 +172,14 @@ var (
 	webkitPolicyDecisionIgnore                        func(decision uintptr)
 	webkitPolicyDecisionUse                           func(decision uintptr)
 
+	webkitWebViewGetContext                           func(webview uintptr) uintptr
+	webkitWebContextSetCacheModel                     func(ctx uintptr, model int32)
+	webkitWebsiteDataManagerSetMemoryPressureSettings func(settings uintptr)
+	webkitMemoryPressureSettingsNew                   func() uintptr
+	webkitMemoryPressureSettingsFree                  func(settings uintptr)
+	webkitMemoryPressureSettingsSetMemoryLimit        func(settings uintptr, limit uint32)
+	webkitMemoryPressureSettingsSetKillThreshold      func(settings uintptr, value float64)
+
 	jscValueToString func(value uintptr) uintptr
 )
 
@@ -185,6 +193,7 @@ var (
 	windowDestroyFn  uintptr
 	loadChangedFn    uintptr
 	decidePolicyFn   uintptr
+	freePinnedFn     uintptr
 
 	gtkLib, glibLib uintptr
 )
@@ -234,6 +243,9 @@ type webview struct {
 	userScriptSrcs []string
 	events         *events
 	calls          workQueue
+	replies        replyQueue
+	replyOnce      sync.Once
+	replyWake      chan struct{}
 
 	eventsGlobal string
 
@@ -318,6 +330,7 @@ func platformBackend() string {
 
 func ensureInit() error {
 	initOnce.Do(func() {
+		applyGPUProfile()
 		_ = os.Unsetenv("JSC_SIGNAL_FOR_GC")
 		_ = os.Setenv("JSC_useSharedArrayBuffer", "1")
 
@@ -488,11 +501,25 @@ func ensureInit() error {
 		purego.RegisterLibFunc(&webkitURIRequestGetURI, webkit, "webkit_uri_request_get_uri")
 		purego.RegisterLibFunc(&webkitPolicyDecisionIgnore, webkit, "webkit_policy_decision_ignore")
 		purego.RegisterLibFunc(&webkitPolicyDecisionUse, webkit, "webkit_policy_decision_use")
+		purego.RegisterLibFunc(&webkitWebViewGetContext, webkit, "webkit_web_view_get_context")
+		purego.RegisterLibFunc(&webkitWebContextSetCacheModel, webkit, "webkit_web_context_set_cache_model")
+		if addr, e := purego.Dlsym(webkit, "webkit_website_data_manager_set_memory_pressure_settings"); e == nil && addr != 0 {
+			purego.RegisterFunc(&webkitWebsiteDataManagerSetMemoryPressureSettings, addr)
+			purego.RegisterLibFunc(&webkitMemoryPressureSettingsNew, webkit, "webkit_memory_pressure_settings_new")
+			purego.RegisterLibFunc(&webkitMemoryPressureSettingsFree, webkit, "webkit_memory_pressure_settings_free")
+			purego.RegisterLibFunc(&webkitMemoryPressureSettingsSetMemoryLimit, webkit, "webkit_memory_pressure_settings_set_memory_limit")
+			purego.RegisterLibFunc(&webkitMemoryPressureSettingsSetKillThreshold, webkit, "webkit_memory_pressure_settings_set_kill_threshold")
+		}
+		applyWebKitMemoryPressureSettings()
 
 		if addr, e := purego.Dlsym(webkit, "webkit_web_view_set_background_color"); e == nil {
 			purego.RegisterFunc(&webkitWebViewSetBackgroundColor, addr)
 		}
 
+		freePinnedFn = purego.NewCallback(func(data uintptr) uintptr {
+			releasePinnedResponse(data)
+			return 0
+		})
 		dispatchSourceFn = purego.NewCallback(func(data uintptr) uintptr {
 			dispatchMu.Lock()
 			f := dispatchMap[data]
@@ -594,26 +621,6 @@ func cString(p uintptr) string {
 	return string(unsafe.Slice((*byte)(asPointer), n))
 }
 
-func resolveMemdup(glib uintptr) (func(mem unsafe.Pointer, size int) unsafe.Pointer, error) {
-	if f, ok := memdupFn[uint64](glib, "g_memdup2"); ok {
-		return f, nil
-	}
-	if f, ok := memdupFn[uint32](glib, "g_memdup"); ok {
-		return f, nil
-	}
-	return nil, errors.New("neither g_memdup2 nor g_memdup is available")
-}
-
-func memdupFn[T uint32 | uint64](glib uintptr, symbol string) (func(mem unsafe.Pointer, size int) unsafe.Pointer, bool) {
-	addr, err := purego.Dlsym(glib, symbol)
-	if err != nil || addr == 0 {
-		return nil, false
-	}
-	var f func(unsafe.Pointer, T) unsafe.Pointer
-	purego.RegisterFunc(&f, addr)
-	return func(mem unsafe.Pointer, size int) unsafe.Pointer { return f(mem, T(size)) }, true
-}
-
 func registerEngine(w *webview) uintptr {
 	regMu.Lock()
 	engineSeq++
@@ -677,6 +684,7 @@ func newView(v *View, serve contentFunc) (*webview, error) {
 		unregisterEngine(w.id)
 		return nil, err
 	}
+	configureWebKitView(w)
 	err = w.registerSchemes()
 	if err != nil {
 		w.Destroy()
@@ -709,6 +717,45 @@ func newView(v *View, serve contentFunc) (*webview, error) {
 		w.pushUserScript(buildCSPMetaScript(csp))
 	}
 	return w, nil
+}
+
+const (
+	webkitCacheModelDocumentViewer = 0 // WEBKIT_CACHE_MODEL_DOCUMENT_VIEWER
+	defaultWebProcessMemoryLimitMB = 512
+)
+
+// applyWebKitMemoryPressureSettings caps the WebKit web process so a runaway
+// page is killed instead of driving the host to OOM. It must run before any
+// WebKitWebsiteDataManager is created (i.e. before the first webview) and is a
+// no-op when the runtime predates WebKitGTK 2.34.
+func applyWebKitMemoryPressureSettings() {
+	if webkitWebsiteDataManagerSetMemoryPressureSettings == nil ||
+		webkitMemoryPressureSettingsNew == nil ||
+		webkitMemoryPressureSettingsFree == nil ||
+		webkitMemoryPressureSettingsSetMemoryLimit == nil ||
+		webkitMemoryPressureSettingsSetKillThreshold == nil {
+		return
+	}
+	settings := webkitMemoryPressureSettingsNew()
+	if settings == 0 {
+		return
+	}
+	webkitMemoryPressureSettingsSetMemoryLimit(settings, defaultWebProcessMemoryLimitMB)
+	webkitMemoryPressureSettingsSetKillThreshold(settings, 0.5)
+	webkitWebsiteDataManagerSetMemoryPressureSettings(settings)
+	webkitMemoryPressureSettingsFree(settings)
+}
+
+// configureWebKitView applies per-context WebKit preferences: the
+// document-viewer cache model keeps cache memory down for appkit apps, which
+// are not browsers.
+func configureWebKitView(w *webview) {
+	if w == nil || w.webview == 0 || webkitWebViewGetContext == nil || webkitWebContextSetCacheModel == nil {
+		return
+	}
+	if ctx := webkitWebViewGetContext(w.webview); ctx != 0 {
+		webkitWebContextSetCacheModel(ctx, webkitCacheModelDocumentViewer)
+	}
 }
 
 func pumpUI() {
@@ -774,15 +821,6 @@ func (w *webview) registerSchemes() error {
 	if err != nil {
 		return fmt.Errorf("webview: register schemes: load gobject: %w", err)
 	}
-	gFreeAddr, err := purego.Dlsym(glibLib, "g_free")
-	if err != nil {
-		return fmt.Errorf("webview: register schemes: resolve g_free: %w", err)
-	}
-	memdup, err := resolveMemdup(glibLib)
-	if err != nil {
-		return fmt.Errorf("webview: register schemes: %w", err)
-	}
-
 	var (
 		getContext               func(uintptr) uintptr
 		registerScheme           func(ctx uintptr, scheme string, cb, data, notify uintptr)
@@ -834,11 +872,12 @@ func (w *webview) registerSchemes() error {
 			return 0
 		}
 		body, mime := resp.Body, contentMIME(resp)
-		var dataPtr unsafe.Pointer
-		if len(body) > 0 {
-			dataPtr = memdup(unsafe.Pointer(&body[0]), len(body))
+		dataPtr := pinResponse(body)
+		var destroy uintptr
+		if dataPtr != nil {
+			destroy = freePinnedFn
 		}
-		stream := memInputStreamNew(dataPtr, len(body), uintptr(gFreeAddr))
+		stream := memInputStreamNew(dataPtr, len(body), destroy)
 		schemeRequestFinish(req, stream, int64(len(body)), mime)
 		gObjectUnref(stream)
 		return 0
@@ -1491,8 +1530,7 @@ func (w *webview) onMessage(body string) {
 	})
 }
 
-func (w *webview) resolve(id string, status int, resultJSON string) {
-	js := replyScript(id, status, resultJSON)
+func (w *webview) evalReplyBatch(js string) {
 	dispatchMain(func() { w.Eval(js) })
 }
 
