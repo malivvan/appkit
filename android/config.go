@@ -4,6 +4,7 @@
 package android
 
 import (
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -51,6 +52,16 @@ type PushConfig struct {
 	FCM bool
 }
 
+// UpdateConfig controls the opt-in auto-update surface. PublicKey authenticates
+// ed25519-signed release binaries; the matching private key lives in the GitHub
+// repository secret APPKIT_UPDATE_PRIVATE_KEY and never ships.
+type UpdateConfig struct {
+	PublicKey string // hex-encoded ed25519 public key (from `appkit update keygen`)
+	Repo      string // "owner/repo" for GitHub Releases
+	Channel   string // "stable" (default) or "beta" (include prereleases)
+	Asset     string // optional asset-name Go template; default derives from name/goos/goarch
+}
+
 // Config is the full appkit.yml model.
 type Config struct {
 	AppID       string
@@ -66,10 +77,12 @@ type Config struct {
 	Build       BuildConfig
 	Package     PackageConfig
 	Push        PushConfig
+	Update      UpdateConfig
 	Keystore    string // optional path to a release keystore (env overrides)
 
 	hasPackage bool // whether the package: section was present in the file
 	hasPush    bool // whether the push: section was present in the file
+	hasUpdate  bool // whether the update: section was present in the file
 }
 
 // Default returns the defaults tailored for this machine and the Galaxy A16.
@@ -208,6 +221,21 @@ func Parse(data []byte) (*Config, error) {
 			c.Push.FCM = asBool(v)
 		}
 	}
+	if p := asMap(tree["update"]); p != nil {
+		c.hasUpdate = true
+		if v, ok := p["public_key"]; ok {
+			c.Update.PublicKey = asString(v)
+		}
+		if v, ok := p["repo"]; ok {
+			c.Update.Repo = asString(v)
+		}
+		if v, ok := p["channel"]; ok {
+			c.Update.Channel = asString(v)
+		}
+		if v, ok := p["asset"]; ok {
+			c.Update.Asset = asString(v)
+		}
+	}
 	if c.Go.Dir == "" {
 		c.Go.Dir = "."
 	}
@@ -274,6 +302,31 @@ func (c *Config) Validate() error {
 		if !validPackageArches[a] {
 			return fmt.Errorf("unknown package architecture %q (valid: amd64, arm64, 386, riscv64, ppc64le, s390x, loong64)", a)
 		}
+	}
+	if err := ValidateUpdatePublicKey(c.Update.PublicKey); err != nil {
+		return err
+	}
+	switch c.Update.Channel {
+	case "", "stable", "beta":
+	default:
+		return fmt.Errorf("invalid update channel %q (want stable or beta)", c.Update.Channel)
+	}
+	return nil
+}
+
+// ValidateUpdatePublicKey checks that key is empty or a hex-encoded ed25519
+// public key (64 hex chars / 32 bytes).
+func ValidateUpdatePublicKey(key string) error {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return nil
+	}
+	raw, err := hex.DecodeString(key)
+	if err != nil {
+		return fmt.Errorf("invalid update.public_key: %w", err)
+	}
+	if len(raw) != 32 {
+		return fmt.Errorf("invalid update.public_key: expected a 32-byte ed25519 key (64 hex chars), got %d bytes", len(raw))
 	}
 	return nil
 }
@@ -385,6 +438,24 @@ func (c *Config) Marshal() string {
 		b.WriteString("\n")
 		b.WriteString("push:\n")
 		fmt.Fprintf(&b, "  fcm: %t\n", c.Push.FCM)
+	}
+	if c.Update.PublicKey != "" || c.Update.Repo != "" || c.Update.Channel != "" || c.Update.Asset != "" || c.hasUpdate {
+		b.WriteString("\n")
+		b.WriteString("update:\n")
+		if c.Update.PublicKey != "" {
+			fmt.Fprintf(&b, "  public_key: %s\n", quoteIfNeeded(c.Update.PublicKey))
+		}
+		if c.Update.Repo != "" {
+			fmt.Fprintf(&b, "  repo: %s\n", quoteIfNeeded(c.Update.Repo))
+		}
+		channel := c.Update.Channel
+		if channel == "" {
+			channel = "stable"
+		}
+		fmt.Fprintf(&b, "  channel: %s\n", channel)
+		if c.Update.Asset != "" {
+			fmt.Fprintf(&b, "  asset: %s\n", quoteIfNeeded(c.Update.Asset))
+		}
 	}
 	return b.String()
 }

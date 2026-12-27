@@ -28,6 +28,19 @@
 
 ---
 
+## Progress
+
+- [x] **Phase 0 — Config + CLI signing**: `UpdateConfig` in `android/config.go`,
+      `cmd/cmd_update.go` (`keygen/public/sign/verify/sign-dir`), tests.
+- [ ] **Phase 1 — Updater module (`update/`)**.
+- [ ] **Phase 2 — Global shortcuts (`shortcut/`)**.
+- [ ] **Phase 3 — Native menus (`menu/`)**.
+- [ ] **Phase 4 — Multi-window**.
+- [ ] **Phase 5 — README + Makefile + final verification**.
+- [ ] **Final review**: verify against plan, fix gaps/bugs, final commit.
+
+---
+
 ## 1. How the desktop side works (read first)
 
 ### 1.1 Repository layout that matters here

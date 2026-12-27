@@ -74,6 +74,7 @@ Shell completion: run "appkit completion bash|zsh|fish|powershell".`,
 		newLogsCmd(),
 		newCleanCmd(),
 		newDoctorCmd(),
+		newUpdateCmd(),
 		newVersionCmd(),
 	)
 	return root
