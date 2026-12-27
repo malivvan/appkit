@@ -74,6 +74,38 @@ func replaceBinary(install string, data []byte) error {
 	return nil
 }
 
+// replaceFile atomically installs the already-downloaded file at srcPath (on the
+// same filesystem as install) as install, keeping the previous binary as
+// install+".old". The caller is responsible for verifying srcPath's content.
+func replaceFile(install, srcPath string) error {
+	if install == "" {
+		return errors.New("update: empty install path")
+	}
+	mode := os.FileMode(0o755)
+	if info, err := os.Stat(install); err == nil {
+		mode = info.Mode().Perm()
+	}
+	if err := os.Chmod(srcPath, mode); err != nil {
+		return fmt.Errorf("update: chmod new binary: %w", err)
+	}
+	old := install + ".old"
+	hadOld := false
+	if _, err := os.Stat(install); err == nil {
+		_ = os.Remove(old)
+		if err := os.Rename(install, old); err != nil {
+			return fmt.Errorf("update: move current binary aside: %w", err)
+		}
+		hadOld = true
+	}
+	if err := os.Rename(srcPath, install); err != nil {
+		if hadOld {
+			_ = os.Rename(old, install)
+		}
+		return fmt.Errorf("update: install new binary: %w", err)
+	}
+	return nil
+}
+
 // rollbackBinary restores install from the install+".old" backup.
 func rollbackBinary(install string) error {
 	if install == "" {

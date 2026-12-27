@@ -19,7 +19,7 @@
 - [x] **S1+S2+S5** — validate `App.Events`, clean `app://` paths, slugify scope app dir.
 - [x] **S3+S4** — sanitize packer names/.desktop Exec; single-instance hardening.
 - [x] **C1+C2+C3+P1** — template cache, workQueue compaction, pin drain, icon bounds.
-- [ ] **C4+C5+C6+C7** — update streaming, shortcut poll, macOS pools, version token.
+- [x] **C4+C5+C6+C7** — update streaming, shortcut poll, macOS pools, version token.
 - [ ] **S6/P2/P3/P4** — optional hardening + doc notes.
 - [ ] **Final review** — verify, fix gaps, final commit.
 

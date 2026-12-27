@@ -146,14 +146,29 @@ func (m *Manager) Check(ctx context.Context) (*Release, error) {
 			continue
 		}
 		want := assetName(m.Options, ver.String())
-		var bin, sig *githubAsset
-		for i := range rel.Assets {
-			a := &rel.Assets[i]
-			if a.Name == want {
-				bin = a
+		candidates := []string{want}
+		if strings.Contains(m.Options.AssetPattern, "{version}") {
+			if tag := strings.TrimSpace(rel.TagName); tag != "" && tag != ver.String() {
+				if alt := assetName(m.Options, tag); alt != want {
+					candidates = append(candidates, alt)
+				}
 			}
-			if a.Name == want+".sig" {
-				sig = a
+		}
+		var bin, sig *githubAsset
+		for _, cand := range candidates {
+			var b, s *githubAsset
+			for i := range rel.Assets {
+				a := &rel.Assets[i]
+				if a.Name == cand {
+					b = a
+				}
+				if a.Name == cand+".sig" {
+					s = a
+				}
+			}
+			if b != nil && s != nil {
+				bin, sig = b, s
+				break
 			}
 		}
 		if bin == nil || sig == nil {
@@ -205,15 +220,52 @@ func (m *Manager) Verify(binary, sig []byte) error {
 }
 
 // Apply downloads, verifies and atomically replaces the install path for rel.
+// The binary is streamed to a temp file in the install directory (so a large
+// asset is not buffered in memory during download); it is read once for the
+// ed25519 verification and then renamed into place.
 func (m *Manager) Apply(ctx context.Context, rel *Release) error {
-	binary, sig, err := m.Download(ctx, rel)
+	if rel == nil {
+		return errors.New("update: nil release")
+	}
+	if rel.AssetURL == "" {
+		return errors.New("update: release has no asset url")
+	}
+	if rel.SignatureURL == "" {
+		return errors.New("update: release has no signature asset")
+	}
+	install := m.installPath()
+	if install == "" {
+		return errors.New("update: cannot resolve install path")
+	}
+	tmpPath, err := m.src.downloadTo(ctx, rel.AssetURL, maxAssetBytes, filepath.Dir(install))
 	if err != nil {
 		return err
 	}
-	if err := m.Verify(binary, sig); err != nil {
+	binary, err := os.ReadFile(tmpPath)
+	if err != nil {
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("update: read downloaded binary: %w", err)
+	}
+	sigText, err := m.src.download(ctx, rel.SignatureURL, 1<<20)
+	if err != nil {
+		_ = os.Remove(tmpPath)
 		return err
 	}
-	return replaceBinary(m.installPath(), binary)
+	sig, err := DecodeSignature(string(sigText))
+	if err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := m.Verify(binary, sig); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	binary = nil // release the in-memory copy before renaming
+	if err := replaceFile(install, tmpPath); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	return nil
 }
 
 // ApplyAndRestart applies the update and launches the new binary with the same

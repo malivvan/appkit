@@ -138,6 +138,12 @@ func buildMenu(items []Item) (objc.ID, error) {
 }
 
 func setNative(id string, items []Item) error {
+	var err error
+	withAutoreleasePool(func() { err = setNativePooled(id, items) })
+	return err
+}
+
+func setNativePooled(id string, items []Item) error {
 	mainMenu, err := buildMenu(items)
 	if err != nil {
 		return err
@@ -147,14 +153,25 @@ func setNative(id string, items []Item) error {
 	return nil
 }
 
+// withAutoreleasePool runs f inside a temporary NSAutoreleasePool so objc
+// objects created during menu construction do not leak or warn when the menu
+// is built off the main thread.
+func withAutoreleasePool(f func()) {
+	pool := objc.ID(objc.GetClass("NSAutoreleasePool")).Send(menuSel("alloc")).Send(menuSel("init"))
+	defer pool.Send(menuSel("drain"))
+	f()
+}
+
 func attachNative(handle unsafe.Pointer, items []Item) error {
 	// macOS has a single global menu bar; the window handle is ignored.
 	return setNative("", items)
 }
 
 func removeNative() {
-	nsApp := objc.ID(objc.GetClass("NSApplication")).Send(menuSel("sharedApplication"))
-	nsApp.Send(menuSel("setMainMenu:"), objc.ID(0))
+	withAutoreleasePool(func() {
+		nsApp := objc.ID(objc.GetClass("NSApplication")).Send(menuSel("sharedApplication"))
+		nsApp.Send(menuSel("setMainMenu:"), objc.ID(0))
+	})
 	menuMu.Lock()
 	menuHandlers = map[int32]func(){}
 	menuMu.Unlock()

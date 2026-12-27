@@ -190,3 +190,62 @@ func TestCheckRejectsTamperedSignature(t *testing.T) {
 		t.Fatal("expected verification failure for tampered binary")
 	}
 }
+
+func TestDownloadToEnforcesLimit(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("0123456789abcdefghij"))
+	}))
+	defer srv.Close()
+	s := &Source{BaseURL: srv.URL, Client: srv.Client()}
+	dir := t.TempDir()
+
+	if path, err := s.downloadTo(context.Background(), srv.URL+"/big", 10, dir); err == nil {
+		_ = os.Remove(path)
+		t.Fatal("expected oversize error")
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Fatalf("temp file left behind after oversize: %v", entries)
+	}
+	path, err := s.downloadTo(context.Background(), srv.URL+"/big", 64, dir)
+	if err != nil {
+		t.Fatalf("downloadTo within limit: %v", err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil || string(got) != "0123456789abcdefghij" {
+		t.Fatalf("downloaded %q, %v", got, err)
+	}
+}
+
+func TestCheckVersionTokenMatchesTagSpelling(t *testing.T) {
+	opts := Options{
+		Name:         "myapp",
+		AssetPattern: "{name}_{version}",
+		Repo:         "owner/repo",
+		Current:      "1.0.0",
+	}
+	asset := assetName(opts, "v1.2.3") // myapp_v1.2.3 (tag spelling)
+
+	mux := http.NewServeMux()
+	var srv *httptest.Server
+	mux.HandleFunc("/repos/owner/repo/releases", func(w http.ResponseWriter, r *http.Request) {
+		rels := []githubRelease{{
+			TagName: "v1.2.3",
+			Assets: []githubAsset{
+				{Name: asset, BrowserDownloadURL: srv.URL + "/bin"},
+				{Name: asset + ".sig", BrowserDownloadURL: srv.URL + "/sig"},
+			},
+		}}
+		_ = json.NewEncoder(w).Encode(rels)
+	})
+	srv = httptest.NewServer(mux)
+	defer srv.Close()
+	opts.Source = &Source{BaseURL: srv.URL, Client: srv.Client()}
+
+	rel, err := New(opts).Check(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rel == nil || rel.Version != "1.2.3" {
+		t.Fatalf("Check = %+v, want version 1.2.3", rel)
+	}
+}

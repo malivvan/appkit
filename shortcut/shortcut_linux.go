@@ -7,8 +7,9 @@ import (
 	"fmt"
 	"os"
 	"sync"
-	"time"
 	"unsafe"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/malivvan/purego"
 )
@@ -58,6 +59,7 @@ var (
 	xNextEvent         func(display, event uintptr) int32
 	xPending           func(display uintptr) int32
 	xSync              func(display uintptr, discard int32) int32
+	xConnectionNumber  func(display uintptr) int32
 )
 
 func loadX11() error {
@@ -92,6 +94,7 @@ func loadX11() error {
 		reg(&xNextEvent, "XNextEvent")
 		reg(&xPending, "XPending")
 		reg(&xSync, "XSync")
+		reg(&xConnectionNumber, "XConnectionNumber")
 	})
 	return x11Err
 }
@@ -188,35 +191,70 @@ func register(h Hotkey, handler func()) (func(), error) {
 	}
 	xSync(display, 0)
 
-	stop := make(chan struct{})
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		for _, ig := range ignored {
+			xUngrabKey(display, int32(keycode), mods|ig, root)
+		}
+		xSync(display, 0)
+		xCloseDisplay(display)
+		return nil, fmt.Errorf("shortcut: create wake pipe: %w", err)
+	}
+	xfd := xConnectionNumber(display)
+	if xfd < 0 {
+		_ = pr.Close()
+		_ = pw.Close()
+		for _, ig := range ignored {
+			xUngrabKey(display, int32(keycode), mods|ig, root)
+		}
+		xSync(display, 0)
+		xCloseDisplay(display)
+		return nil, errors.New("shortcut: XConnectionNumber failed")
+	}
 	var stopOnce sync.Once
 	go func() {
 		// All Xlib access for this Display stays on this goroutine.
+		defer pr.Close()
+		cleanup := func() {
+			for _, ig := range ignored {
+				xUngrabKey(display, int32(keycode), mods|ig, root)
+			}
+			xSync(display, 0)
+			xCloseDisplay(display)
+		}
 		var buf [24]uintptr // XEvent is 24 longs (192 bytes on 64-bit)
 		mask := ^uint32(xLockMask | xMod2Mask)
+		fds := []unix.PollFd{
+			{Fd: int32(xfd), Events: unix.POLLIN},
+			{Fd: int32(pr.Fd()), Events: unix.POLLIN},
+		}
 		for {
-			select {
-			case <-stop:
-				for _, ig := range ignored {
-					xUngrabKey(display, int32(keycode), mods|ig, root)
-				}
-				xSync(display, 0)
-				xCloseDisplay(display)
-				return
-			default:
-			}
-			if xPending(display) > 0 {
+			// Drain any buffered/pending X events first.
+			for xPending(display) > 0 {
 				xNextEvent(display, uintptr(unsafe.Pointer(&buf[0])))
 				ev := (*xKeyEvent)(unsafe.Pointer(&buf[0]))
 				if ev.Type == xKeyPress && ev.Keycode == uint32(keycode) &&
 					uint32(ev.State)&mask == mods {
 					handler()
 				}
-				continue
 			}
-			time.Sleep(20 * time.Millisecond)
+			// Block until the X socket has input or unregister closes the wake
+			// pipe. The timeout is only a safety net in case Xlib buffered an
+			// event internally without leaving data on the socket.
+			n, err := unix.Poll(fds, 500)
+			if err != nil {
+				if errors.Is(err, unix.EINTR) {
+					continue
+				}
+				cleanup()
+				return
+			}
+			if n > 0 && fds[1].Revents != 0 {
+				cleanup()
+				return
+			}
 		}
 	}()
-	unregister := func() { stopOnce.Do(func() { close(stop) }) }
+	unregister := func() { stopOnce.Do(func() { _ = pw.Close() }) }
 	return unregister, nil
 }

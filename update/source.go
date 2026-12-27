@@ -128,3 +128,48 @@ func (s *Source) download(ctx context.Context, url string, limit int64) ([]byte,
 	}
 	return data, nil
 }
+
+// downloadTo streams url into a temp file in dir, enforcing limit bytes, and
+// returns the temp file path. The file is removed on error. Unlike download it
+// does not buffer the whole asset in memory.
+func (s *Source) downloadTo(ctx context.Context, url string, limit int64, dir string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return "", fmt.Errorf("update: build download request: %w", err)
+	}
+	req.Header.Set("User-Agent", s.userAgent())
+	if tok := s.token(); tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+	resp, err := s.httpClient().Do(req)
+	if err != nil {
+		return "", fmt.Errorf("update: download: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("update: download: %s", resp.Status)
+	}
+	if limit <= 0 {
+		limit = maxAssetBytes
+	}
+	f, err := os.CreateTemp(dir, ".appkit-update-*")
+	if err != nil {
+		return "", fmt.Errorf("update: create temp file: %w", err)
+	}
+	name := f.Name()
+	cleanup := func() { _ = f.Close(); _ = os.Remove(name) }
+	n, err := io.Copy(f, io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		cleanup()
+		return "", fmt.Errorf("update: read download: %w", err)
+	}
+	if n > limit {
+		cleanup()
+		return "", fmt.Errorf("update: download exceeds %d bytes", limit)
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(name)
+		return "", fmt.Errorf("update: close temp file: %w", err)
+	}
+	return name, nil
+}
