@@ -129,9 +129,11 @@ const appRegionScriptTmpl = `(function() {
   var PROP = /(?:-app-region|-webview-app-region|-webkit-app-region)\s*:\s*(drag|no-drag)/gi;
 
   var elMap = new Map();    // element -> 'drag' | 'no-drag' (last rule wins)
-  var dragRects = [];
+  var dragRects = [];       // current frame; box objects reused across frames
   var noDragRects = [];
-  var lastDrag = null;      // previous posted rects (only serialize on change)
+  var dragCount = 0;
+  var noDragCount = 0;
+  var lastDrag = null;      // snapshot of the last posted rects
   var lastNoDrag = null;
   var scanTimer = 0;        // slow rescan interval while the document loads
   var dirty = true;         // styles may have changed -> rescan selectors (initial scan too)
@@ -246,31 +248,35 @@ const appRegionScriptTmpl = `(function() {
     }
   }
 
+  function collectRect(value, el) {
+    if (!document.documentElement || !document.documentElement.contains(el)) {
+      elMap.delete(el);
+      return;
+    }
+    var rect = el.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0 &&
+        rect.right > 0 && rect.left < window.innerWidth &&
+        rect.bottom > 0 && rect.top < window.innerHeight) {
+      var list, idx;
+      if (value === 'drag') { list = dragRects; idx = dragCount++; }
+      else { list = noDragRects; idx = noDragCount++; }
+      var box = list[idx];
+      if (!box) { box = {}; list[idx] = box; }
+      box.x = rect.left * dpr;
+      box.y = rect.top * dpr;
+      box.w = rect.width * dpr;
+      box.h = rect.height * dpr;
+    }
+  }
+
   function collectRects() {
-    var drag = [], noDrag = [];
-    var changed = false;
-    elMap.forEach(function(value, el) {
-      if (!document.documentElement || !document.documentElement.contains(el)) {
-        elMap.delete(el);
-        changed = true;
-        return;
-      }
-      var rect = el.getBoundingClientRect();
-      if (rect.width > 0 && rect.height > 0 &&
-          rect.right > 0 && rect.left < window.innerWidth &&
-          rect.bottom > 0 && rect.top < window.innerHeight) {
-        var box = {
-          x: rect.left * dpr,
-          y: rect.top * dpr,
-          w: rect.width * dpr,
-          h: rect.height * dpr
-        };
-        if (value === 'drag') { drag.push(box); } else { noDrag.push(box); }
-      }
-    });
-    dragRects = drag;
-    noDragRects = noDrag;
-    return changed;
+    // Reuse the box objects and arrays between frames so an idle rAF loop
+    // allocates nothing; postRegions snapshots the rects only when they change.
+    dragCount = 0;
+    noDragCount = 0;
+    elMap.forEach(collectRect);
+    dragRects.length = dragCount;
+    noDragRects.length = noDragCount;
   }
 
   function sameRects(a, b) {
@@ -282,16 +288,25 @@ const appRegionScriptTmpl = `(function() {
     return true;
   }
 
+  function cloneRects(src, n) {
+    var out = new Array(n);
+    for (var i = 0; i < n; i++) {
+      var r = src[i];
+      out[i] = { x: r.x, y: r.y, w: r.w, h: r.h };
+    }
+    return out;
+  }
+
   function postRegions() {
     // The per-frame path used to JSON.stringify the whole region set just to
-    // detect changes; compare the rect arrays field-by-field instead and only
-    // serialize when a rect actually moved.
+    // detect changes (and rebuild every box object); compare against the last
+    // posted snapshot instead and only serialize when a rect actually moved.
     if (lastDrag !== null &&
         sameRects(dragRects, lastDrag) && sameRects(noDragRects, lastNoDrag)) {
       return;
     }
-    lastDrag = dragRects;
-    lastNoDrag = noDragRects;
+    lastDrag = cloneRects(dragRects, dragCount);
+    lastNoDrag = cloneRects(noDragRects, noDragCount);
     if (POST_REGIONS) {
       var b = bridge();
       if (b) {
