@@ -347,7 +347,13 @@ func TestOverlayKeyRespectsGoDir(t *testing.T) {
 	if err := json.Unmarshal(data, &ov); err != nil {
 		t.Fatal(err)
 	}
-	want := filepath.Join(root, "example", "main_android.gen.go")
+	// The overlay key is rooted at the symlink-resolved project root (macOS
+	// reports /var while t.TempDir may return /private/var, and vice versa).
+	wantRoot := root
+	if resolved, err := filepath.EvalSymlinks(root); err == nil {
+		wantRoot = resolved
+	}
+	want := filepath.Join(wantRoot, "example", "main_android.gen.go")
 	if _, ok := ov.Replace[want]; !ok {
 		t.Errorf("overlay keys = %v, want key %q", ov.Replace, want)
 	}
