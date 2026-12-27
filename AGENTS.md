@@ -98,7 +98,13 @@ the contract: follow it unless a change explicitly and deliberately rewrites it.
   `NativeTool`/`Tools()` capability catalog an external automation or MCP
   gateway can expose. appkit ships no MCP server or gateway of its own.
 - `app_permissions.go` - Android permission catalog, presets and manifest XML
-  generators (shared by the runtime and the build tool).
+  generators (shared by the runtime and the build tool). Exposes the
+  `Permissions` key-list type (`Catalog`, `Lookup`, `Defaults`, `Known`,
+  `Normalize`, `Expand`, `UseXML`, `UseFeaturesXML`, `Has`, `Add`, `Remove`,
+  `Presets`, `LookupPreset`, `ExpandPreset`) and the `Permission`,
+  `PermissionEntry`, `PermissionPreset` and `PermissionProtection` types with
+  `PermissionNormal`/`PermissionDangerous`/`PermissionSignature`/
+  `PermissionSpecial` constants.
 - `android/` - the build-tool core: `appkit.yml` config (including the `package:`
   section), `~/.appkit` home layout (`home.go`: managed SDK, per-project
   scaffold dirs), Gradle scaffold generation/sync, NDK compile, Gradle assemble,

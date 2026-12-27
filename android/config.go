@@ -72,6 +72,7 @@ type Config struct {
 	TargetSDK   int
 	CompileSDK  int
 	ABIs        []string
+	// Permissions lists canonical permission keys (see appkit.Permissions).
 	Permissions []string
 	Go          GoConfig
 	Build       BuildConfig
@@ -285,7 +286,7 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("unknown ABI %q (valid: arm64-v8a, armeabi-v7a, x86_64, x86)", abi)
 		}
 	}
-	if _, err := appkit.AndroidPermissionNormalize(c.Permissions); err != nil {
+	if _, err := appkit.Permissions(c.Permissions).Normalize(); err != nil {
 		return err
 	}
 	switch c.Package.Backend {
@@ -525,17 +526,17 @@ func (c *Config) emitPackage() bool {
 
 // EnablePermission adds a permission key if absent.
 func (c *Config) EnablePermission(key string) error {
-	next, err := appkit.AndroidPermissionAdd(c.Permissions, key)
+	next, err := appkit.Permissions(c.Permissions).Add(key)
 	if err != nil {
 		return err
 	}
-	c.Permissions = next
+	c.Permissions = []string(next)
 	return nil
 }
 
 // DisablePermission removes a permission key.
 func (c *Config) DisablePermission(key string) {
-	c.Permissions = appkit.AndroidPermissionRemove(c.Permissions, key)
+	c.Permissions = []string(appkit.Permissions(c.Permissions).Remove(key))
 }
 
 // KebabName returns the app name lower-cased with spaces as hyphens, used for

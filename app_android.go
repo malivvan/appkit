@@ -345,7 +345,7 @@ func (androidManager) RequestPermissions(keys ...string) {
 }
 
 func permissionManifestName(key string) (string, bool) {
-	p, ok := AndroidPermissionLookup(key)
+	p, ok := Permissions(nil).Lookup(key)
 	if !ok || len(p.Entries) == 0 {
 		return "", false
 	}

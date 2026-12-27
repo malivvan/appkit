@@ -1500,6 +1500,33 @@ prints the catalog (`camera`, `location`, `microphone`, `contacts`, `storage`,
 harmless defaults (`internet`, `network_state`, `wifi_state`, `vibrate`,
 `wake_lock`) are always emitted.
 
+The same catalog is available from Go through `appkit.Permissions`, a slice of
+canonical permission keys, so tools and apps can validate, expand or render
+permissions without shelling out to the CLI:
+
+```go
+perms := appkit.Permissions{"camera", "location"}
+xml, err := perms.UseXML()        // <uses-permission> manifest block
+// unknown keys are an error; UseFeaturesXML() returns optional hardware features.
+if perms.Has("camera") { /* ... */ }
+perms, err = perms.Add("vpn")
+perms = perms.Remove("camera")
+normalized, err := perms.Normalize() // trim, de-duplicate and validate
+
+catalog := perms.Catalog()           // []appkit.Permission, sorted by key
+presets := perms.Presets()           // []appkit.PermissionPreset
+defaults := perms.Defaults()         // always-enabled keys
+keys, err := perms.ExpandPreset("keepalive")
+```
+
+`Permission` describes one catalog key (`Key`, `Manifest`, `Entries
+[]PermissionEntry`, `Protection PermissionProtection`, `Runtime`, `Feature`,
+`Notes`); `PermissionPreset` holds a named bundle of keys (`Name`,
+`Description`, `Keys`); the `PermissionNormal`, `PermissionDangerous`,
+`PermissionSignature` and `PermissionSpecial` constants name the Android
+protection levels. `Expand`, `UseXML` and `UseFeaturesXML` always include the
+defaults and de-duplicate manifest entries.
+
 Sensitive manifest components are **permission-gated**: the accessibility
 service (`accessibility`), VPN service (`vpn`), notification listener
 (`notification_access`), device admin receiver (`device_admin`), call screening

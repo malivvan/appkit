@@ -6,19 +6,21 @@ import (
 )
 
 func TestPermissionCatalogHasAllRequiredKeys(t *testing.T) {
+	perms := Permissions{}
 	want := []string{
 		"location", "camera", "microphone", "contacts", "storage", "sms",
 		"call_log", "calendar", "sensors", "accessibility",
 		"internet", "network_state", "wifi_state", "vibrate", "wake_lock",
 	}
 	for _, k := range want {
-		if _, ok := AndroidPermissionLookup(k); !ok {
+		if _, ok := perms.Lookup(k); !ok {
 			t.Errorf("missing required permission key %q", k)
 		}
 	}
 }
 
 func TestPermissionCatalogHasSpecialCapabilityKeys(t *testing.T) {
+	perms := Permissions{}
 	want := []string{
 		"vpn", "accessibility", "notification_access", "usage_stats",
 		"storage_all_files", "install_unknown_apps", "system_settings",
@@ -27,14 +29,15 @@ func TestPermissionCatalogHasSpecialCapabilityKeys(t *testing.T) {
 		"background_location", "exact_alarm_install",
 	}
 	for _, k := range want {
-		if _, ok := AndroidPermissionLookup(k); !ok {
+		if _, ok := perms.Lookup(k); !ok {
 			t.Errorf("missing capability permission key %q", k)
 		}
 	}
 }
 
 func TestPermissionUseXMLSpecialKeys(t *testing.T) {
-	xml, err := AndroidPermissionUseXML([]string{"vpn", "install_unknown_apps", "full_screen_intent"})
+	perms := Permissions{"vpn", "install_unknown_apps", "full_screen_intent"}
+	xml, err := perms.UseXML()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +53,8 @@ func TestPermissionUseXMLSpecialKeys(t *testing.T) {
 }
 
 func TestBackgroundLocationIncludesForegroundServicePermissions(t *testing.T) {
-	xml, err := AndroidPermissionUseXML([]string{"background_location"})
+	perms := Permissions{"background_location"}
+	xml, err := perms.UseXML()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +70,7 @@ func TestBackgroundLocationIncludesForegroundServicePermissions(t *testing.T) {
 }
 
 func TestPermissionRegularSetIsDefault(t *testing.T) {
-	got := AndroidPermissionDefaultKeys()
+	got := Permissions(nil).Defaults()
 	want := map[string]bool{"internet": true, "network_state": true, "wifi_state": true, "vibrate": true, "wake_lock": true}
 	if len(got) != len(want) {
 		t.Fatalf("default keys = %v, want %d keys", got, len(want))
@@ -79,7 +83,8 @@ func TestPermissionRegularSetIsDefault(t *testing.T) {
 }
 
 func TestPermissionUseXMLDefaultsAndAttributes(t *testing.T) {
-	xml, err := AndroidPermissionUseXML([]string{"camera", "storage", "accessibility"})
+	perms := Permissions{"camera", "storage", "accessibility"}
+	xml, err := perms.UseXML()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,35 +103,38 @@ func TestPermissionUseXMLDefaultsAndAttributes(t *testing.T) {
 }
 
 func TestPermissionUseXMLRejectsUnknown(t *testing.T) {
-	if _, err := AndroidPermissionUseXML([]string{"not_a_permission"}); err == nil {
+	perms := Permissions{"not_a_permission"}
+	if _, err := perms.UseXML(); err == nil {
 		t.Fatal("expected error for unknown permission")
 	}
 }
 
 func TestPermissionAddRemoveDeduplicates(t *testing.T) {
-	keys := []string{}
-	keys, err := AndroidPermissionAdd(keys, "camera")
+	var keys Permissions
+	var err error
+	keys, err = keys.Add("camera")
 	if err != nil {
 		t.Fatal(err)
 	}
-	keys, err = AndroidPermissionAdd(keys, "camera")
+	keys, err = keys.Add("camera")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(keys) != 1 {
 		t.Fatalf("expected dedupe, got %v", keys)
 	}
-	keys = AndroidPermissionRemove(keys, "camera")
+	keys = keys.Remove("camera")
 	if len(keys) != 0 {
 		t.Fatalf("expected empty after remove, got %v", keys)
 	}
-	if _, err := AndroidPermissionAdd(keys, "bogus"); err == nil {
+	if _, err := keys.Add("bogus"); err == nil {
 		t.Fatal("expected error for unknown key")
 	}
 }
 
 func TestPermissionUseFeaturesOptional(t *testing.T) {
-	xml, err := AndroidPermissionUseFeaturesXML([]string{"camera"})
+	perms := Permissions{"camera"}
+	xml, err := perms.UseFeaturesXML()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,16 +144,17 @@ func TestPermissionUseFeaturesOptional(t *testing.T) {
 }
 
 func TestPermissionRemoteControlAndKeepAlivePresets(t *testing.T) {
+	var perms Permissions
 	for _, name := range []string{"keepalive", "remote_control"} {
-		keys, err := AndroidPermissionExpandPreset(name)
+		keys, err := perms.ExpandPreset(name)
 		if err != nil {
 			t.Fatalf("preset %s: %v", name, err)
 		}
-		if _, err := AndroidPermissionNormalize(keys); err != nil {
+		if _, err := keys.Normalize(); err != nil {
 			t.Fatalf("preset %s has invalid keys: %v", name, err)
 		}
 	}
-	rc, _ := AndroidPermissionExpandPreset("remote_control")
+	rc, _ := perms.ExpandPreset("remote_control")
 	for _, must := range []string{
 		"accessibility", "sms", "call_log", "contacts", "calendar",
 		"location", "background_location", "camera", "microphone", "storage",
@@ -155,22 +164,23 @@ func TestPermissionRemoteControlAndKeepAlivePresets(t *testing.T) {
 		"full_screen_intent", "call_screening", "storage_all_files",
 		"exact_alarm_install",
 	} {
-		if !AndroidPermissionHas(rc, must) {
+		if !rc.Has(must) {
 			t.Errorf("remote_control preset missing %q", must)
 		}
 	}
-	ka, _ := AndroidPermissionExpandPreset("keepalive")
+	ka, _ := perms.ExpandPreset("keepalive")
 	for _, must := range []string{"foreground_service", "boot", "battery_optimization", "wake_lock", "notifications"} {
-		if !AndroidPermissionHas(ka, must) {
+		if !ka.Has(must) {
 			t.Errorf("keepalive preset missing %q", must)
 		}
 	}
 }
 
 func TestPermissionCatalogSortedAndPresetsAccessor(t *testing.T) {
-	cat := AndroidPermissionCatalog()
+	var perms Permissions
+	cat := perms.Catalog()
 	if len(cat) == 0 {
-		t.Fatal("AndroidPermissionCatalog returned no permissions")
+		t.Fatal("Catalog returned no permissions")
 	}
 	for i := 1; i < len(cat); i++ {
 		if cat[i-1].Key > cat[i].Key {
@@ -181,10 +191,13 @@ func TestPermissionCatalogSortedAndPresetsAccessor(t *testing.T) {
 		if p.Key == "" || len(p.Entries) == 0 {
 			t.Errorf("catalog entry %+v missing key/entries", p)
 		}
+		if p.Protection == "" {
+			t.Errorf("catalog entry %q missing protection level", p.Key)
+		}
 	}
-	presets := AndroidPermissionPresets()
+	presets := perms.Presets()
 	if len(presets) == 0 {
-		t.Fatal("AndroidPermissionPresets returned none")
+		t.Fatal("Presets returned none")
 	}
 	seen := map[string]bool{}
 	for _, p := range presets {
@@ -196,7 +209,7 @@ func TestPermissionCatalogSortedAndPresetsAccessor(t *testing.T) {
 		}
 		seen[p.Name] = true
 		for _, k := range p.Keys {
-			if !AndroidPermissionKnown(k) {
+			if !perms.Known(k) {
 				t.Errorf("preset %q has unknown key %q", p.Name, k)
 			}
 		}
@@ -206,8 +219,53 @@ func TestPermissionCatalogSortedAndPresetsAccessor(t *testing.T) {
 	}
 
 	// Removing a key that is not present leaves the list unchanged.
-	keys := AndroidPermissionRemove([]string{"camera", "location"}, "sms")
+	keys := Permissions{"camera", "location"}.Remove("sms")
 	if len(keys) != 2 || keys[0] != "camera" || keys[1] != "location" {
-		t.Fatalf("AndroidPermissionRemove with missing key = %v", keys)
+		t.Fatalf("Remove with missing key = %v", keys)
+	}
+}
+
+func TestPermissionsNormalizeAndLookups(t *testing.T) {
+	raw := Permissions{"  camera ", "", "camera", "location"}
+	got, err := raw.Normalize()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0] != "camera" || got[1] != "location" {
+		t.Fatalf("Normalize = %v, want [camera location]", got)
+	}
+	if raw[0] != "  camera " {
+		t.Fatalf("Normalize modified receiver: %v", raw)
+	}
+	if _, err := Permissions(nil).Normalize(); err != nil {
+		t.Fatalf("nil Normalize: %v", err)
+	}
+	bad := Permissions{"bogus"}
+	if _, err := bad.Normalize(); err == nil {
+		t.Fatal("expected error for unknown permission")
+	}
+
+	var perms Permissions
+	p, ok := perms.Lookup("camera")
+	if !ok || p.Key != "camera" || p.Protection != PermissionDangerous {
+		t.Fatalf("Lookup(camera) = %+v, %v", p, ok)
+	}
+	withCam := Permissions{"camera"}
+	if !withCam.Has("camera") || withCam.Has("location") {
+		t.Fatalf("Has mismatch on %v", withCam)
+	}
+	if _, ok := perms.LookupPreset("missing"); ok {
+		t.Fatal("LookupPreset found a nonexistent preset")
+	}
+	if _, err := perms.ExpandPreset("missing"); err == nil {
+		t.Fatal("ExpandPreset accepted an unknown preset")
+	}
+	preset, ok := perms.LookupPreset("keepalive")
+	if !ok || preset.Name != "keepalive" || len(preset.Keys) == 0 {
+		t.Fatalf("LookupPreset(keepalive) = %+v, %v", preset, ok)
+	}
+	// Returned slices are fresh copies.
+	if len(perms.Defaults()) != 5 {
+		t.Fatalf("Defaults = %v", perms.Defaults())
 	}
 }

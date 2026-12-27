@@ -144,11 +144,11 @@ func generate(cfg *Config, rootDir string) (*Project, error) {
 		return nil, err
 	}
 
-	permXML, err := appkit.AndroidPermissionUseXML(cfg.Permissions)
+	permXML, err := appkit.Permissions(cfg.Permissions).UseXML()
 	if err != nil {
 		return nil, err
 	}
-	featXML, err := appkit.AndroidPermissionUseFeaturesXML(cfg.Permissions)
+	featXML, err := appkit.Permissions(cfg.Permissions).UseFeaturesXML()
 	if err != nil {
 		return nil, err
 	}

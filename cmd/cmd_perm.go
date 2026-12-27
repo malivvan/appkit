@@ -67,9 +67,10 @@ named preset. Run "appkit perm list" for the catalog and presets.`,
 				return err
 			}
 			cfg := lc.cfg
-			var keys []string
+			perms := appkit.Permissions(cfg.Permissions)
+			var keys appkit.Permissions
 			if preset != "" {
-				expanded, err := appkit.AndroidPermissionExpandPreset(preset)
+				expanded, err := perms.ExpandPreset(preset)
 				if err != nil {
 					return err
 				}
@@ -112,8 +113,9 @@ func newPermRemoveCmd() *cobra.Command {
 				return err
 			}
 			cfg := lc.cfg
+			perms := appkit.Permissions(cfg.Permissions)
 			for _, k := range args {
-				if !appkit.AndroidPermissionKnown(k) {
+				if !perms.Known(k) {
 					return fmt.Errorf("unknown permission %q", k)
 				}
 				cfg.DisablePermission(k)
@@ -139,7 +141,7 @@ func newPermPresetCmd() *cobra.Command {
 				return err
 			}
 			cfg := lc.cfg
-			keys, err := appkit.AndroidPermissionExpandPreset(args[0])
+			keys, err := appkit.Permissions(cfg.Permissions).ExpandPreset(args[0])
 			if err != nil {
 				return err
 			}
@@ -158,6 +160,7 @@ func newPermPresetCmd() *cobra.Command {
 }
 
 func printPermissions(cfg *android.Config) {
+	perms := appkit.Permissions(cfg.Permissions)
 	enabled := map[string]bool{}
 	for _, k := range cfg.Permissions {
 		enabled[k] = true
@@ -170,12 +173,12 @@ func printPermissions(cfg *android.Config) {
 		Success(Cyan(k))
 	}
 	Section("Defaults (always included)")
-	for _, k := range appkit.AndroidPermissionDefaultKeys() {
+	for _, k := range perms.Defaults() {
 		Info(Gray(k))
 	}
 	Section("Catalog")
 	Info(Gray("● enabled   ○ available"))
-	for _, p := range appkit.AndroidPermissionCatalog() {
+	for _, p := range perms.Catalog() {
 		mark := Gray("○")
 		if enabled[p.Key] {
 			mark = Green("●")
@@ -190,7 +193,7 @@ func printPermissions(cfg *android.Config) {
 			req)
 	}
 	Section("Presets")
-	for _, pr := range appkit.AndroidPermissionPresets() {
+	for _, pr := range perms.Presets() {
 		Printf("  %s %s\n", Cyan(fmt.Sprintf("%-14s", pr.Name)), Dim(pr.Description))
 	}
 }
