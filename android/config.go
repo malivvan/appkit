@@ -54,7 +54,7 @@ type PushConfig struct {
 
 // UpdateConfig controls the opt-in auto-update surface. PublicKey authenticates
 // ed25519-signed release binaries; the matching private key lives in the GitHub
-// repository secret APPKIT_UPDATE_PRIVATE_KEY and never ships.
+// repository secret APPKIT_PRIVATE_KEY and never ships.
 type UpdateConfig struct {
 	PublicKey string // hex-encoded ed25519 public key (from `appkit update keygen`)
 	Repo      string // "owner/repo" for GitHub Releases

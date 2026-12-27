@@ -18,7 +18,7 @@ import (
 
 // UpdatePrivateKeyEnv is the environment variable that can supply the hex
 // ed25519 private key seed instead of --key (useful in CI).
-const UpdatePrivateKeyEnv = "APPKIT_UPDATE_PRIVATE_KEY"
+const UpdatePrivateKeyEnv = "APPKIT_PRIVATE_KEY"
 
 // generateUpdateKeypair creates an ed25519 keypair and returns the hex-encoded
 // seed (32 bytes / 64 hex chars) and public key (32 bytes / 64 hex chars).
@@ -58,7 +58,7 @@ func updatePublicKeyHex(priv ed25519.PrivateKey) string {
 }
 
 // loadUpdatePrivateKey reads the private key from a file (--key) or, when the
-// path is empty, from APPKIT_UPDATE_PRIVATE_KEY.
+// path is empty, from APPKIT_PRIVATE_KEY.
 func loadUpdatePrivateKey(keyPath string) (ed25519.PrivateKey, error) {
 	var hexKey string
 	if strings.TrimSpace(keyPath) != "" {
@@ -135,7 +135,7 @@ func newUpdateCmd() *cobra.Command {
 auto-update support (github.com/malivvan/appkit/update).
 
 The public key goes in appkit.yml (update.public_key); the private key seed is
-stored in the GitHub repository secret APPKIT_UPDATE_PRIVATE_KEY and is used to
+stored in the GitHub repository secret APPKIT_PRIVATE_KEY and is used to
 sign each released binary (writing <binary>.sig).`,
 		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -163,7 +163,7 @@ func newUpdateKeygenCmd() *cobra.Command {
 		Args:  cobra.NoArgs,
 		Example: `  appkit update keygen --out update-key.hex
   # -> paste the printed public key into appkit.yml update.public_key
-  # -> store update-key.hex in the GitHub secret APPKIT_UPDATE_PRIVATE_KEY`,
+  # -> store update-key.hex in the GitHub secret APPKIT_PRIVATE_KEY`,
 		RunE: func(*cobra.Command, []string) error {
 			pubHex, privHex, err := generateUpdateKeypair()
 			if err != nil {

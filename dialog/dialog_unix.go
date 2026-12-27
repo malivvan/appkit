@@ -181,8 +181,11 @@ func gtkReady() bool {
 	return gtkInitOK
 }
 
+// gtkReadyCheck is a variable so tests can stub GTK readiness without a display.
+var gtkReadyCheck = gtkReady
+
 func runChooser(action int, multi bool, opts Options) []string {
-	if !gtkReady() {
+	if !gtkReadyCheck() {
 		return nil
 	}
 	accept := "_Open"

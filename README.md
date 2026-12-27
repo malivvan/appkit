@@ -841,7 +841,7 @@ appkit update public --key update-key.hex
 ```
 
 - Store the **private key** in the GitHub repository secret
-  `APPKIT_UPDATE_PRIVATE_KEY` (Settings → Secrets and variables → Actions).
+  `APPKIT_PRIVATE_KEY` (Settings → Secrets and variables → Actions).
 - Paste the **public key** into `appkit.yml`:
 
 ```yaml
@@ -867,7 +867,7 @@ appkit update verify --file dist/myapp_linux_amd64 \
   --sig dist/myapp_linux_amd64.sig --public <hex public key>
 ```
 
-`--key FILE` overrides the key source; otherwise `APPKIT_UPDATE_PRIVATE_KEY` is
+`--key FILE` overrides the key source; otherwise `APPKIT_PRIVATE_KEY` is
 read from the environment, so CI needs no key file. A typical tagged-release job
 in `.github/workflows/ci.yml` signs the artifacts and uploads the binaries with
 their `.sig` files:
@@ -875,7 +875,7 @@ their `.sig` files:
 ```yaml
 - name: Sign release binaries
   env:
-    APPKIT_UPDATE_PRIVATE_KEY: ${{ secrets.APPKIT_UPDATE_PRIVATE_KEY }}
+    APPKIT_PRIVATE_KEY: ${{ secrets.APPKIT_PRIVATE_KEY }}
   run: go run ./cmd update sign-dir --dir dist
 - uses: softprops/action-gh-release@v2
   with:
