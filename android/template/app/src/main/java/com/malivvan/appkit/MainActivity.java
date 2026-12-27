@@ -178,6 +178,13 @@ public class MainActivity extends AppCompatActivity {
         // fit: lay out at the WebView width in CSS pixels at scale 1.
         settings.setUseWideViewPort(false);
         settings.setLoadWithOverviewMode(false);
+        // Never algorithmically darken or force-dark the page: desktop renders
+        // the authored colours regardless of the OS/app theme.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            settings.setAlgorithmicDarkeningAllowed(false);
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            settings.setForceDark(WebSettings.FORCE_DARK_OFF);
+        }
         settings.setRenderPriority(WebSettings.RenderPriority.HIGH);
 
         // Enable debugging in debug builds

@@ -81,3 +81,18 @@ func TestMainActivityViewportMatchesDesktop(t *testing.T) {
 		}
 	}
 }
+
+// TestMainActivityDisablesDarkening guards desktop rendering parity: desktop
+// renders the authored colours regardless of theme, while Android WebView can
+// algorithmically or force-darken pages based on the app's dark theme.
+func TestMainActivityDisablesDarkening(t *testing.T) {
+	src := readMainActivityTemplate(t)
+	for _, want := range []string{
+		"settings.setAlgorithmicDarkeningAllowed(false)",
+		"settings.setForceDark(WebSettings.FORCE_DARK_OFF)",
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("MainActivity must call %s to keep page colours matching desktop", want)
+		}
+	}
+}
