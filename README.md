@@ -1,434 +1,948 @@
-# appkit [![Go Reference](https://pkg.go.dev/badge/github.com/malivvan/appkit.svg)](https://pkg.go.dev/github.com/malivvan/appkit) [![Release](https://img.shields.io/github/v/release/malivvan/appkit.svg?sort=semver)](https://github.com/malivvan/appkit/releases/latest) [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+# appkit
 
-**appkit** drives the web engine the operating system already ships (WKWebView,
-WebView2, WebKitGTK, and the Android system WebView) behind one Go API, and layers
-the platform services on top: windows, drag regions, native dialogs,
-notifications, clipboard, tray, single-instance, URL/file opening, and
-autostart - plus an Android backend with native device features and a
-build/packaging tool that produces APKs and desktop release packages.
+[![Go Reference](https://pkg.go.dev/badge/github.com/malivvan/appkit.svg)](https://pkg.go.dev/github.com/malivvan/appkit)
+[![CI](https://github.com/malivvan/appkit/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/malivvan/appkit/actions/workflows/ci.yml)
+[![codecov](https://codecov.io/gh/malivvan/appkit/branch/master/graph/badge.svg)](https://codecov.io/gh/malivvan/appkit)
+[![Release](https://img.shields.io/github/v/release/malivvan/appkit?sort=semver)](https://github.com/malivvan/appkit/releases/latest)
+[![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Platform libraries are loaded at runtime with [purego](https://github.com/malivvan/purego),
-so any target cross-compiles from any host - no MinGW, no sysroots, `go install` just works.
+**appkit** builds cross-platform desktop and Android apps in pure Go using the
+web engine your operating system already ships: **WKWebView** on macOS,
+**WebView2** on Windows, **WebKitGTK** on Linux/BSD, and the **Android System
+WebView**. No Chromium or WebKit is bundled, and desktop builds use no cgo -
+platform libraries are loaded at runtime through
+[purego](https://github.com/malivvan/purego), so every target cross-compiles
+from any machine with `go build`.
 
-The package is deliberately small and simple, with no hidden dependencies. The API is designed
-to be declarative and goroutine-safe. No engine is bundled, so binaries stay small.
+One declarative Go API gives you:
+
+- frameless, transparent windows with CSS drag regions (or OS chrome with
+  `View.Frame`)
+- a secure `app://` origin that serves your `io/fs.FS` and renders HTML pages as
+  auto-escaped templates
+- typed Go ↔ JavaScript bindings and a two-way event bus
+- native dialogs, notifications, tray icon, clipboard, autostart,
+  single-instance locking, open/reveal, and app icons
+- an opt-in security model: CSP, default-deny per-window capabilities, scoped
+  arguments, native navigation/origin policy, and a per-view bridge token
+- a first-class Android backend with a Go `Android.*` API, app events, and a
+  build/packaging CLI that produces APKs and Linux/Windows/macOS packages
+
+The full API reference lives on [pkg.go.dev](https://pkg.go.dev/github.com/malivvan/appkit).
+This README is the guide to the concepts and the build tooling.
+
+## Contents
+
+- [Installation](#installation)
+- [Quick start](#quick-start)
+- [Supported platforms](#supported-platforms)
+- [How appkit works](#how-appkit-works)
+- [Core concepts](#core-concepts)
+  - [App and lifecycle](#app-and-lifecycle)
+  - [Views and windows](#views-and-windows)
+  - [Content and the `app://` origin](#content-and-the-app-origin)
+  - [Bindings](#bindings)
+  - [Events](#events)
+  - [Threading](#threading)
+- [Security](#security)
+- [Window chrome and runtime state](#window-chrome-and-runtime-state)
+- [Desktop services](#desktop-services)
+- [Android](#android)
+  - [Android Go API](#android-go-api)
+  - [App events](#app-events)
+  - [Build tool and CLI](#build-tool-and-cli)
+  - [Configuration reference](#configuration-reference)
+  - [Permissions and signing](#permissions-and-signing)
+  - [Toolchain and scaffold layout](#toolchain-and-scaffold-layout)
+  - [Release packages](#release-packages)
+- [Demo and testing](#demo-and-testing)
+- [Troubleshooting](#troubleshooting)
+- [Contributing](#contributing)
+- [License](#license)
 
 ## Installation
+
+**Requirements**
+
+- Go **1.27.1+** for the library, Go **1.27.4+** for the `./cmd` build tool
+  module (its packaging dependencies require it).
+- On Linux/BSD: a WebKitGTK runtime package (see below).
+- On Windows: the Microsoft Edge **WebView2 Runtime** (Evergreen) - already
+  present on Windows 11 and most Windows 10 machines.
+- On macOS: nothing extra; WKWebView ships with the OS.
+
 ```sh
-# go 1.27.1+
 go get github.com/malivvan/appkit@latest
 ```
 
-## Supported Platforms
+**Linux / BSD runtime packages**
 
-appkit binds the OS web engine through purego, so the following platforms are supported by simply setting
-`GOOS` and `GOARCH` to the desired target and running `go build` or `go install`. The engine is chosen automatically
-based on the OS.
+appkit picks **WebKitGTK 6.0** (GTK4) when `libwebkitgtk-6.0.so.4` is loadable
+and otherwise falls back to **WebKitGTK 4.1** (GTK3). Install whichever stack
+your distribution packages:
 
-| GOOS    | GOARCH                                                                           | Engine    |
-|---------|----------------------------------------------------------------------------------|-----------|
-| Linux   | amd64, arm64*, 386, armv7*, armv6*, armv5*, loong64*, ppc64le*, riscv64*, s390x* | WebKitGTK |
-| FreeBSD | amd64, arm64*                                                                    | WebKitGTK |
-| NetBSD  | amd64, arm64*                                                                    | WebKitGTK |
-| Windows | amd64, arm64*, 386                                                               | WebView2  |
-| Darwin  | amd64, arm64*                                                                    | WKWebView |
-| Android | arm64, arm64* (via the Android build tool, JNI/cgo)                              | WebView   |
+| Distribution | WebKitGTK 4.1 (GTK3, stable) | WebKitGTK 6.0 (GTK4) |
+|---|---|---|
+| Debian / Ubuntu | `apt install libwebkit2gtk-4.1-0` | `apt install libwebkitgtk-6.0-4` |
+| Fedora / RHEL | `dnf install webkit2gtk4.1` | `dnf install webkitgtk6.0` |
+| Alpine | `apk add webkit2gtk-4.1` | `apk add webkit2gtk-6.0` |
+| Arch | `pacman -S webkit2gtk-4.1` | `pacman -S webkitgtk-6.0` |
+| Gentoo | `emerge -av net-libs/webkit-gtk` (slot 4.1) | (slot 6.0) |
+| NixOS | `nix-env -iA nixpkgs.webkitgtk_4_1` | `nix-env -iA nixpkgs.webkitgtk_6_0` |
+| FreeBSD | `pkg install webkit2-gtk3` (flavor 4.1) | `pkg install webkit2-gtk4` |
+| NetBSD | `pkg_add webkit-gtk41` | not available yet |
 
-> Architectures marked with a `*` have only been tested to compile, not to run. If somebody has
-> a machine of that architecture and can verify the runtime, please open an issue.
-
-## Requirements
-Either
-[`webkit2gtk-4.1`](https://pkgs.org/search/?q=webkit2gtk-4.1&on=name)
-([*stable*](https://webkitgtk.org/reference/webkit2gtk/stable/)) or
-[`webkitgtk-6.0`](https://pkgs.org/search/?q=webkitgtk-6.0&on=name)
-([*unstable*](https://webkitgtk.org/reference/webkitgtk/unstable))
-is required at runtime. If both are installed the latest version will be used.
-<table>
-	<tr>
-		<td style="font-size: 14px;font-weight: bold;">Debian / Ubuntu</td>
-		<td><code>apt install libwebkit2gtk-4.1-0</code></td>
-		<td><code>apt install libwebkitgtk-6.0-4</code></td>
-	</tr>
-	<tr>
-		<td style="font-size: 14px;font-weight: bold;">RHEL / Fedora</td>
-		<td><code>dnf install webkit2gtk4.1</code></td>
-		<td><code>dnf install webkitgtk6.0</code></td>
-	</tr>
-	<tr>
-		<td style="font-size: 14px;font-weight: bold;">Alpine</td>
-		<td><code>apk add webkit2gtk-4.1</code></td>
-		<td><code>apk add webkit2gtk-6.0</code></td>
-	</tr>
-	<tr>
-		<td style="font-size: 14px;font-weight: bold;">Arch</td>
-		<td><code>pacman -S webkit2gtk-4.1</code></td>
-		<td><code>pacman -S webkitgtk-6.0</code></td>
-	</tr>
-	<tr>
-		<td style="font-size: 14px;font-weight: bold;">Gentoo</td>
-		<td colspan="2" align="center"><code style="margin:0px;padding:2px">emerge -av net-libs/webkit-gtk</code> (slot 4.1 or 6.0)</td>
-	</tr>
-	<tr>
-		<td style="font-size: 14px;font-weight: bold;">NixOS</td>
-		<td><code>nix-env -iA nixpkgs.webkitgtk_4_1</code></td>
-		<td><code>nix-env -iA nixpkgs.webkitgtk_6_0</code></td>
-	</tr>
-	<tr>
-		<td style="font-size: 14px;font-weight: bold;">FreeBSD</td>
-		<td><code>pkg install webkit2-gtk3</code> (flavor 4.1)</td>
-		<td><code>pkg install webkit2-gtk4</code></td>
-	</tr>
-	<tr>
-		<td style="font-size: 14px;font-weight: bold;">NetBSD</td>
-		<td><code>pkg_add webkit-gtk41</code></td>
-		<td><em>not yet available (pkgsrc stuck at 2.36.8)</em></td>
-	</tr>
-</table>
-
-> The environment variable `APPKIT_BACKEND` can be set to `webkit2gtk-4.1` or
-> `webkitgtk-6.0` to force a specific WebKitGTK version.
+Set `APPKIT_BACKEND=webkit2gtk-4.1` or `APPKIT_BACKEND=webkitgtk-6.0` to pin a
+specific stack; an unavailable pin logs a warning and falls back to
+auto-detection. Never install/load both stacks together in one process - appkit
+itself never does.
 
 ## Quick start
 
-```bash
+Create a directory with a Go module, an embedded frontend, and a `main.go`:
+
+```sh
 mkdir hello && cd hello
 go mod init hello
-go get github.com/malivvan/appkit
+go get github.com/malivvan/appkit@latest
+mkdir frontend
 ```
+
+**`main.go`**
 
 ```go
 package main
 
 import (
+	"embed"
+	"io/fs"
 	"log"
 
 	"github.com/malivvan/appkit"
 )
 
-func main() {
-	app := &appkit.App{Name: "My App", Exit: true}
+//go:embed frontend
+var frontend embed.FS
 
+func main() {
+	web, err := fs.Sub(frontend, "frontend")
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	app := &appkit.App{
+		Name: "Hello",
+		FS:   web,
+		Exit: true,
+	}
 	view := &appkit.View{
-		Width: 1280, Height: 800,
-		URL: "app://index.html",
+		Width:  900,
+		Height: 600,
+		URL:    "app://app/index.html",
 	}
 	if err := app.Show(view); err != nil {
 		log.Fatal(err)
 	}
-	defer view.Close()
 	if err := app.Wait(); err != nil {
 		log.Fatal(err)
 	}
 }
 ```
 
-That is the whole program: a frameless, transparent 1280×800 window whose page is
-the chrome. To serve real content, assign an `io/fs.FS` to `App.FS` and point the
-view at an `app://` path (see [Core concepts](#core-concepts)). The goroutine
-that shows the first window is pinned to its OS thread, so keep direct window
-calls there; run code on the UI thread from elsewhere with
-`view.Window(func(unsafe.Pointer) { … })`, or use the goroutine-safe `View`
-methods (`Show`, `Hide`, `Maximize`, `Eval`, `Emit`, …).
+**`frontend/index.html`**
 
-To hide the console on Windows: `go build -ldflags="-H windowsgui" .`.
+```html
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hello appkit</title>
+  <style>
+    html, body { margin: 0; height: 100%; display: grid; place-items: center;
+      background: #0f172a; color: #e2e8f0; font-family: system-ui, sans-serif; }
+    body { border-radius: 10px; }
+  </style>
+</head>
+<body>
+  <h1>Hello from appkit 👋</h1>
+</body>
+</html>
+```
+
+Run it:
+
+```sh
+go run .
+```
+
+You get a frameless, transparent 900×600 window whose page *is* the chrome.
+On Windows, hide the console with `go build -ldflags="-H windowsgui" .`.
+
+**Add a Go function to the page.** Bindings are declarative maps:
+
+```go
+view.Bind = map[string]any{
+	"app.greet": func(name string) (string, error) {
+		return "Hello, " + name + "!", nil
+	},
+}
+```
+
+```html
+<button id="greet">Greet</button>
+<output id="out"></output>
+<script>
+  document.getElementById('greet').addEventListener('click', async () => {
+    document.getElementById('out').textContent = await window.app.greet('Ada');
+  });
+</script>
+```
+
+Next steps: [Core concepts](#core-concepts) for the full runtime model,
+[Security](#security) for the opt-in hardening layer, and [Android](#android) /
+[Release packages](#release-packages) for mobile and packaging.
+
+## Supported platforms
+
+| OS | GOARCH | Engine |
+|---|---|---|
+| Linux | amd64, arm64*, 386, armv7*, armv6*, armv5*, loong64*, ppc64le*, riscv64*, s390x* | WebKitGTK |
+| FreeBSD | amd64, arm64* | WebKitGTK |
+| NetBSD | amd64, arm64* | WebKitGTK |
+| Windows | amd64, arm64*, 386 | WebView2 |
+| macOS (darwin) | amd64, arm64* | WKWebView |
+| Android | arm64-v8a, armeabi-v7a, x86_64, x86 | System WebView (via the Android build tool / JNI) |
+
+Architectures marked `*` are compile-tested only; reports from real hardware are
+welcome. Android builds use the Android NDK and Gradle through the `./cmd` tool;
+the JNI bridge is the only cgo in the project.
+
+## How appkit works
+
+- **No bundled engine.** appkit calls the OS WebView directly: Objective-C
+  runtime calls to WKWebView on macOS, COM interop with WebView2 on Windows,
+  GTK/WebKitGTK via `dlopen` on Linux/BSD, and a small Java host over JNI on
+  Android. Desktop binaries stay small and inherit the OS WebView's update
+  cadence.
+- **Served content, not `file://`.** With `App.FS` set, pages are served from a
+  uniform **`app://`** origin (or an in-process
+  `https://appkit.localhost/` origin on Android). HTML files are parsed with
+  `html/template` and executed with the requesting `*View` as data - every
+  interpolation is contextually auto-escaped.
+- **A kind-dispatched bridge.** `App.Bind` / `View.Bind` maps become page
+  functions/properties. The Go value's kind alone chooses the behavior; there is
+  no struct walking, method expansion, or tag reflection. Calls travel over the
+  engine's native message channel, run off the UI thread in order, and resolve
+  Promises on the page.
+- **Declarative configuration.** `App` and `View` are configuration structs; the
+  first method call (normally `App.Show`) snapshots their settings. Configure
+  them before `Show` and treat them as immutable afterwards.
+- **Opt-in security.** `App.Security` defaults to appkit's original permissive
+  behaviour. `Strict: true` turns on default-deny per-window capabilities, a
+  native navigation/origin policy, scoped arguments, and a per-view session
+  token; setting `CSP` enables a Content-Security-Policy per backend.
 
 ## Core concepts
 
-**Declarative windows.** Define a `View` (geometry, options, bindings, first URL)
-and hand it to `App.Show`. An `*App` is configuration plus a runtime scope, like
-`http.Server` - settings are frozen on the first method call. `Wait` returns on
-`App.Quit`, or when the last window closes if `App.Exit` is true.
+### App and lifecycle
 
-**Secure Context** Assign an `io/fs.FS` to `App.FS` and every view is served from a
-uniform **`app://`** origin - no ports and a secure context. COOP/COEP/CORP
-isolation headers are attached wherever the backend can set response headers
-(loopback, WebView2 and Android), and **SharedArrayBuffer** is available on
-every backend, so `localStorage`, `crypto.subtle`, `getUserMedia` and
-`SharedArrayBuffer` all work. HTML files are templates executed with the
-requesting `View` as data (auto-escaped):
+`*App` is the application: configuration plus a lazily created runtime scope.
+Settings are frozen on the first method call (`Show`, `Wait`, `Backend`, ...).
+
+| Field | Type | Meaning |
+|---|---|---|
+| `Name` | `string` | Application name shown to the OS (dialogs, notifications, tray, autostart label). |
+| `ID` | `string` | Stable identity for single-instance mode and autostart. |
+| `FS` | `io/fs.FS` | Content published at the `app://` origin (or loopback; see below). |
+| `HTTP` | `bool` | Serve `FS` over a temporary loopback `http://localhost` server instead of `app://`. |
+| `Exit` | `bool` | Quit the app when the last window closes. |
+| `Debug` | `bool` | Enable the platform web inspector for every view (`APPKIT_DEBUG=1` does the same). |
+| `Security` | `Security` | Opt-in CSP, capability, navigation and engine-version policy (see [Security](#security)). |
+| `Events` | `string` | Rename the page-side events global (default `events`). |
+| `Bind` | `map[string]any` | App-wide bindings installed in every view. |
+| `Tray` | `*tray.Config` | Tray icon and menu installed for the duration of `Wait`. |
+| `Icon` | `[]byte` | App icon as PNG bytes (defaults to the built-in `app.png`). |
+| `Exec` | `func(args []string)` | Enables single-instance mode: later launches forward their arguments and exit. |
+
+Methods:
+
+| Method | Description |
+|---|---|
+| `Show(view *View) error` | Create the window (and start the runtime on first use). Showing an already-shown view raises and focuses it. |
+| `Wait() error` | Block in the UI event loop until `Quit()`, or until the last window closes when `Exit` is true. Call it from the goroutine that created the first window. |
+| `Quit()` | Ask the UI loop to exit. |
+| `Backend() string` | Identifier of the loaded engine: `webkitgtk-6.0`, `webkit2gtk-4.1`, `WKWebView`, `WebView2`, or `android`. |
+| `Notify(title, message string) error` | Post a system notification titled with `Name`. |
+| `Copy(b []byte) error`, `Paste() ([]byte, error)` | System clipboard. |
+| `Open(rawurl string) error` | Open a URL with the OS default handler. Only `http`, `https`, `mailto` and `file` are allowed; anything else returns `ErrScheme`. |
+| `Reveal(path string) error` | Show a file/folder in the OS file manager. |
+| `Autostart() *Autostart` | Configure launch-at-login (see [Desktop services](#desktop-services)). |
+
+### Views and windows
+
+`*View` declares one window and becomes a live handle after `App.Show`. Desktop
+backends support multiple views; Android hosts one fullscreen view per process
+(`ErrMultipleViews` for a second).
+
+| Field | Type | Meaning |
+|---|---|---|
+| `URL` | `string` | First page to load, usually an `app://` URL. |
+| `Width`, `Height` | `int` | Initial window size in logical pixels (default 640×480). |
+| `State` | `State` | Resizing policy: `StateNone` (default, resizable), `StateMin` (not below Width×Height), `StateMax` (not above), `StateFixed` (not resizable). |
+| `Frame` | `bool` | Create an OS-framed, opaque window instead of the default frameless, fully transparent one. |
+| `FirstMouse` | `bool` | macOS only: let clicks reach the window while it is unfocused. |
+| `Label` | `string` | View label used for `Security` capability matching (default `view-N`). |
+| `Debug` | `bool` | Open the web inspector for this view. |
+| `Ready` | `func()` | Called once after the first page finishes loading. |
+| `Bind` | `map[string]any` | Per-view bindings; same-named entries override `App.Bind`, `nil` unbinds. |
+
+Window handle methods (most require the view to be shown and panic otherwise;
+`App`, `Maximized`, `Close`, `Dialog` and the event helpers are safe before
+`Show`):
+
+| Method | Description |
+|---|---|
+| `App() *App` | The managing app, or `nil`. |
+| `Navigate(url string)` | Load another page in the view. |
+| `Eval(js string)` | Execute JavaScript in the page. |
+| `Window(func(unsafe.Pointer))` | Run a function on the UI thread with the native window handle (`NSWindow*` / `HWND` / `GtkWindow*`). |
+| `Close()` | Destroy the window and detach it from the app. |
+| `Show()`, `Hide()`, `Maximize()`, `Unmaximize()`, `Minimize()`, `Unminimize()`, `Maximized() bool` | Window visibility and state. `Hide` removes both screen and taskbar/dock entry. |
+| `Focus(raise bool)`, `Raise()` | Focus the window (optionally raising it first). |
+| `Dialog(opts dialog.Options) ([]string, error)` | Native file/folder dialog. |
+| `On(name, handler) (cancel func())`, `Off(name)`, `Emit(name, data...) error` | Page/Go events. |
+
+**Geometry is immutable after `Show`.** Wayland and GTK4 disagree on client-side
+move/resize, so there is no unified runtime resize API. Set `Width`/`Height` at
+creation; later, use `View.Window` to call the platform API directly if you
+really need it.
+
+### Content and the `app://` origin
+
+Assign an `io/fs.FS` to `App.FS` and pages are served at **`app://`** - a
+secure, portless origin with the isolation headers attached wherever the
+backend can set response headers (macOS/loopback, WebView2, Android). On macOS
+WKWebView cannot make a custom scheme a secure context, so appkit
+transparently serves `App.FS` from a transient per-view `http://localhost`
+server instead and rewrites `app://` URLs to it. `App.HTTP = true` opts into
+the same loopback mode on other platforms. `SharedArrayBuffer` is available on
+every backend (`crypto.subtle`, `getUserMedia`, `localStorage` included).
+
+Request `app://app/index.html` (or `app://app/` for `index.html`) to load a file;
+the URL path is resolved inside `App.FS` (`index.html`, `app.css`, ...). HTML
+files (`.html`, `.htm`) are parsed with `html/template` and executed with the
+requesting `*View` as data, so exported `View` fields and `View.App` are
+available and auto-escaped:
 
 ```html
 <h1>{{.App.Name}}</h1>
 <p>{{.URL}} - {{.Width}}x{{.Height}}</p>
 ```
 
-**Bindings** `App.Bind` (app-wide) and `View.Bind` (per-view) are declarative
-maps exposed on the page under `window.*`. The value's kind alone decides the
-behavior - no struct walking or tags:
+If parsing or execution fails, the original bytes are served verbatim. A MIME
+map covers HTML, CSS, JS/MJS, JSON, text, SVG, PNG/JPEG/GIF/ICO, WOFF/WOFF2 and
+WASM; unknown extensions are `application/octet-stream`.
 
-- Go function → callable; 0 args makes it an awaitable getter, 1 arg a setter
-- `[2]any{getter, setter}` → readable+writable property
-- Anything JSON-encodable → immutable constant
+### Bindings
 
-Names are dotted paths (`"api.call"` → `window.api.call`) validated at window
-creation. `View.Bind` overrides `App.Bind`; all calls return Promises.
+`App.Bind` (app-wide) and `View.Bind` (per-view) are maps from dotted names to
+Go values, exposed under `window` on the page. A name like `app.theme` becomes
+`window.app.theme`. The **kind** of the Go value alone determines the binding:
 
-**Events** Every view gets a lightweight pub/sub bridge: `view.On` / `view.Off`
-/ `view.Emit` on the Go side, `window.events` on the page (rename via
-`App.Events`). Each event reaches every listener on both sides exactly once.
+| Go value | Page behavior |
+|---|---|
+| `func() T`, `func() (T, error)`, `func() error` (0 arguments) | **Callable getter**: `await window.fn()` and `await window.fn` both run it (a `then` is attached so value reads work). |
+| `func(V) T` (1 argument) | **Callable setter**: calling `window.fn(v)` and assigning `window.fn = v` both run it with `v`; the assignment expression yields `v`. |
+| `func(A, B) T` (other arity, optional variadic) | **Plain callable**: `await window.fn(a, b)`. |
+| `[2]any{getter, setter}` | **Accessor property**: reading runs the getter, assigning runs the setter. |
+| Any other JSON-encodable value | **Immutable constant**: assigned and frozen when bound (objects and nested objects are frozen recursively). |
 
-**Frameless by default** Windows are frameless and fully transparent unless
-`View.Frame` is true (which asks for the ordinary OS-framed, opaque window) -
-the page *is* the chrome. Mark movable regions with CSS (`-app-region: drag`;
-Electron's `-webkit-app-region` alias is accepted), tracked live through
-scrolling, resizing, and DOM changes. Double-clicking a drag region toggles
-maximize. `State` controls resizability; `StateFixed` disables edge resizing.
+```go
+// Go
+view.Bind = map[string]any{
+	"app.version": "1.2.3",                                  // constant
+	"app.greet":   func(name string) string { return "Hi, " + name },
+	"app.count":   func() (int, error) { return nextCount(), nil }, // getter (awaitable)
+	"app.mark":    func(v string) error { return setMark(v) },      // callable setter
+	"app.theme":   [2]any{getTheme, setTheme},                      // accessor property
+}
+```
+
+```js
+// Page
+window.app.version;                // "1.2.3" (frozen)
+await window.app.greet("Ada");     // "Hi, Ada"
+await window.app.count();          // getter via call
+await window.app.count;            // getter via value
+window.app.mark("x");              // callable setter
+await (window.app.mark = "x");     // assignment also runs the setter
+await window.app.theme;            // getter
+window.app.theme = "dark";         // setter
+```
+
+Semantics worth knowing:
+
+- **Validation.** Names are validated at `App.Show`: no empty or whitespace
+  segments, no NUL, no collision with `window.*` built-ins, appkit internals
+  (`__webview__`, `__appkit*`) or the events global, and a leaf and its
+  namespace cannot both be bound. Bad names fail `App.Show` loudly.
+- **Ordering.** App.Bind entries install first (alphabetical), then View.Bind
+  (alphabetical); Go map iteration order is never visible to the page.
+- **Immutability.** Everything appkit creates is `Object.freeze`d; the page's
+  own `window` object is never frozen or walked.
+- **Calls.** Page→Go calls dispatch in order off the UI thread. Results are
+  JSON; a returned error rejects the Promise. Unawaited rejections are re-thrown
+  on a later task so failures surface in the console.
+- **No generic dispatch.** Only explicitly bound names are reachable from the
+  page; there is no `invoke(method)` escape hatch.
+
+### Events
+
+Every view has a two-way pub/sub bridge. On the Go side:
+
+```go
+cancel := view.On("greet", func(args ...json.RawMessage) {
+	var msg string
+	if len(args) > 0 {
+		_ = json.Unmarshal(args[0], &msg)
+	}
+	log.Printf("page said: %s", msg)
+})
+defer cancel()
+
+view.Off("greet")                  // remove every handler for "greet"
+_ = view.Emit("hello", "from Go")  // deliver to Go + page listeners
+```
+
+On the page (`window.events`, rename with `App.Events`):
+
+```js
+const off = events.on("hello", (msg) => console.log(msg));
+events.emit("greet", "hi from JS"); // delivered to page listeners and Go
+off();                              // or events.off("hello") / events.off("hello", fn)
+```
+
+Go handlers receive JSON arguments as `json.RawMessage` values and page
+handlers receive decoded JavaScript values; the payload is delivered to every
+listener on both sides exactly once. Handlers run on the goroutine that emitted
+(Go `Emit`) or received (page `events.emit`) the event; subscription APIs are
+goroutine-safe. The page→Go bridge name `__appkit_event__` is reserved.
+
+### Threading
+
+- The goroutine that calls `App.Show` for the first window is pinned to the OS
+  UI thread. Call `App.Show`, the direct window methods, and `App.Wait` from
+  that goroutine.
+- From background goroutines, re-enter the UI thread with
+  `view.Window(func(wnd unsafe.Pointer) { ... })`, or use the goroutine-safe
+  helpers (`View.On`/`Off`/`Emit`, `View.Dialog`, and window controls that
+  dispatch to the UI thread internally). When in doubt, hop onto the UI thread
+  with `View.Window`.
+- There is no exported `Dispatch`; the internal engine dispatches for you.
+- `APPKIT_DEBUG=1` (or `App.Debug`/`View.Debug`) opens the platform developer
+  tools (`WEBVIEW2_DEBUG=1` enables appkit's Windows engine logging).
 
 ## Security
 
 `App.Security` is an opt-in hardening surface. Its zero value preserves the
-original permissive behaviour (every `App.Bind` entry available to every view,
-no CSP, no navigation policy); set `Strict: true` to enable the default-deny
-model. Existing apps and tests are unaffected until they opt in.
+original permissive behaviour (every `App.Bind` entry is callable from every
+view, no CSP, no navigation policy). Set `Strict: true` to enable the
+default-deny model.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `Strict` | `bool` | Enable default-deny capabilities, native navigation/origin policy, argument scopes and the session token. |
+| `CSP` | `string` | Production Content-Security-Policy value. Empty disables CSP. |
+| `DevCSP` | `string` | Replaces `CSP` while `App.Debug` is on (development builds). |
+| `AllowedOrigins` | `[]string` | Extra `scheme://host[:port]` origins. Navigating to one is cancelled in the view and opened in the system browser. |
+| `Capabilities` | `[]Capability` | Per-window permission grants (Default deny: a view whose label matches no capability has no bindings and no events bridge). |
+| `MinWebViewVersion` | `string` | Minimum engine version (dotted numeric, e.g. `"120.0.0"`); enforced on Windows and Android, skipped where no cheap version API exists (Linux/macOS). |
 
 ```go
-app := &appkit.App{Name: "My App", FS: assets}
 app.Security = appkit.Security{
-    Strict: true,
-    CSP: "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
-        "connect-src 'self'; object-src 'none'; base-uri 'self'",
-    DevCSP: "",                       // replaces CSP while App.Debug is on
-    AllowedOrigins: []string{"https://docs.example.com"},
-    MinWebViewVersion: "120.0.0",
-    Capabilities: []appkit.Capability{{
-        Windows: []string{"main"},    // glob-match View.Label
-        Permissions: []appkit.PermissionGrant{
-            {Identifier: "app.echo"},
-            {Identifier: "fs.read", Allow: []appkit.ScopeGlob{"$APPCONFIG/**"}},
-            {Identifier: "events"},   // the events bridge itself
-        },
-    }},
+	Strict: true,
+	CSP: "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
+		"connect-src 'self'; object-src 'none'; base-uri 'self'",
+	DevCSP: "", // e.g. relax script-src while App.Debug is on
+	AllowedOrigins: []string{"https://docs.example.com"},
+	MinWebViewVersion: "120.0.0",
+	Capabilities: []appkit.Capability{{
+		Windows: []string{"main"}, // glob-matched against View.Label
+		Permissions: []appkit.PermissionGrant{
+			{Identifier: "app.greet"},
+			{Identifier: "fs.read", Allow: []appkit.ScopeGlob{"$APPCONFIG/**"}},
+			{Identifier: "events"}, // grants the events bridge
+		},
+	}},
 }
-view := &appkit.View{Label: "main", URL: "app://", Bind: bindings}
+view := &appkit.View{Label: "main", URL: "app://app/index.html"}
+appkit.RegisterScope("fs.read", []int{0}, nil) // arg 0 is a path
 ```
 
-- **Capabilities are default-deny** (`Strict`). A view whose label matches no
-  capability has no bindings and no events bridge; bindings the capability does
-  not grant are never installed in that view. `Identifier` is a dotted binding
-  name, `"*"` for all bindings, or `"events"` for the pub/sub bridge. Invalid
-  capability config fails `App.Show`.
-- **Navigation/origin policy.** In strict mode the native navigation handler
-  (WebKitGTK `decide-policy`, WKWebView `WKNavigationDelegate`, WebView2
-  `AddNavigationStarting`, Android `shouldOverrideUrlLoading`) allows only the
-  view's own content origin in place. `AllowedOrigins` are cancelled in the view
-  and opened in the system browser; any other origin (including `javascript:`
-  and `data:` top-level navigations) is cancelled and revokes the view's bridge.
-- **CSP.** When configured, the policy is sent as a `Content-Security-Policy`
-  header on the loopback server (macOS / `App.HTTP`), the WebView2 scheme
-  handler and the Android asset loader; WebKitGTK's `app://` scheme cannot carry
-  response headers, so it is injected as a `<meta>` CSP at document start
+What each control does:
+
+- **Capabilities (`Strict`).** A view's `Label` (from `View.Label`, default
+  `view-N`) is glob-matched against `Capability.Windows`; `Platforms`
+  optionally restricts a capability to `runtime.GOOS` values. Matching
+  capabilities grant binding names (`Identifier`: a dotted binding name, `"*"`
+  for every binding, or `"events"` for the pub/sub bridge). Bindings that are
+  not granted are never installed in that view; live `Bind` calls for
+  disallowed names error. Invalid capability config fails `App.Show`.
+- **Argument scopes.** `RegisterScope(name, pathArgs, urlArgs)` declares which
+  arguments of a binding are path-shaped or URL-shaped. For strict views each
+  declared argument is checked against the granting capability's `Allow`/`Deny`
+  globs before the handler runs; `Deny` wins over `Allow`, and an empty `Allow`
+  with a non-empty `Deny` means "everything except Deny". Path globs support
+  `$APPCONFIG`, `$APPLOCALDATA`, `$APPDATA`, `$APPCACHE`, `$HOME`, `$TMP`, `*`
+  and `**`; URL globs are `scheme://host[:port]/path` with wildcards in host
+  labels and path segments. Scopes validate the declared string; handlers stay
+  responsible for resolving symlinks and enforcing final filesystem policy.
+- **CSP.** Emitted as a `Content-Security-Policy` response header on the
+  loopback server (macOS / `App.HTTP`), the WebView2 scheme handler, and the
+  Android asset loader. WebKitGTK's `app://` scheme cannot carry response
+  headers, so on Linux/BSD it is injected as a document-start `<meta>` CSP
   (enforcing every directive except `frame-ancestors`, `report-uri`, `sandbox`).
-  appkit's own bridge/events scripts are native user scripts and are not
-  affected by page CSP.
-- **Argument scopes.** `RegisterScope("fs.read", []int{0}, nil)` declares which
-  arguments of a binding are path-shaped or URL-shaped; strict views check them
-  against the capability's `Allow`/`Deny` globs before the handler runs (Deny
-  wins; an empty Allow with a non-empty Deny means "everything except Deny").
-  Path globs support `$APPCONFIG`, `$APPLOCALDATA`, `$APPDATA`, `$APPCACHE`,
-  `$HOME`, `$TMP`, `*` and `**`; URL globs are `scheme://host[:port]/path`.
-  Scope checks validate the declared argument; handlers remain responsible for
-  resolving symlinks and enforcing final filesystem policy.
-- **Session token.** Strict views embed a random per-view token in the injected
-  bridge init script (`window.__appkit_session__`); every bridge call carries
-  it and stale/foreign contexts are rejected. Android additionally verifies the
-  top-level document origin in Java and detaches/re-attaches the JS interface
-  around navigation.
-- **Engine version floor.** `MinWebViewVersion` is enforced on Windows (WebView2
-  registry version) and Android (installed WebView package); Linux and macOS are
-  OS-managed and skip the check.
-- **Deliberately out of scope:** iframe-based payload isolation/encryption,
-  automatic CSP nonce/hash generation for arbitrary bundles, and OS sandboxing.
+  appkit's own bridge/events/region scripts are native user scripts and are not
+  subject to page CSP.
+- **Navigation/origin policy.** Under `Strict`, each backend's native
+  navigation handler (WebKitGTK `decide-policy`, WKWebView
+  `WKNavigationDelegate`, WebView2 `AddNavigationStarting`, Android
+  `shouldOverrideUrlLoading`) allows only the view's own content origin in
+  place. `AllowedOrigins` are opened externally and cancelled; any other origin
+  - including `javascript:` and `data:` top-level navigations - is cancelled and
+  **revokes** the view's bridge (clears bindings, drops events). On Android the
+  Java bridge additionally checks the current top-level origin on every call
+  and detaches/re-attaches the JS interface around navigation.
+- **Session token.** Strict views embed a random per-view token as
+  `window.__appkit_session__` in the bridge init script; every bridge call must
+  carry it.
+- **Engine floor.** `MinWebViewVersion` compares against the WebView2 registry
+  version on Windows and the installed WebView package on Android; Linux and
+  macOS update through the OS and skip the check.
+- **Out of scope by design:** iframe payload isolation/encryption, automatic CSP
+  nonce/hash generation for arbitrary bundles, and OS-level sandboxing.
   Same-origin subframes are treated as trusted app content.
+
+The bundled `demo` enables `Strict`, a baseline CSP, and an explicit capability
+list for its `main` label - a good template to copy from.
+
+## Window chrome and runtime state
+
+Windows are **frameless and fully transparent by default**: no title bar, no OS
+decorations, and transparent pixels reveal the desktop behind the window. The
+page draws its own chrome and marks movable regions in CSS:
+
+```css
+#titlebar { -app-region: drag; }
+#titlebar button { -app-region: no-drag; }
+```
+
+appkit tracks these boxes live (including scrolling, resizing and DOM changes),
+uses them for window dragging, and treats the window edges as resize handles
+unless `StateFixed` is set. Double-clicking a drag region toggles maximize.
+Legacy spellings `-webkit-app-region` and `-webview-app-region` are accepted.
+Mark interactive children `no-drag` or clicks are swallowed by the drag region.
+
+Set `View.Frame = true` for an ordinary OS-framed opaque window.
+
+Window controls (`Show`, `Hide`, `Maximize`/`Unmaximize`,
+`Minimize`/`Unminimize`, `Focus(raise)`, `Raise`, `Maximized`, `Eval`,
+`Navigate`) are safe to call directly where documented on pkg.go.dev; from
+background goroutines, `View.Window` is always the safe way to run UI work.
+`View.Focus(true)` raises and focuses; on macOS prefer `Focus` over `Raise`
+when taking focus back without stealing keystrokes. `View.FirstMouse` opts into
+first-click passthrough on an unfocused window (opt in deliberately - the
+default protects destructive UI from stray activation clicks).
 
 ## Desktop services
 
-| Service         | API                                                                                                                                     |
-|-----------------|-----------------------------------------------------------------------------------------------------------------------------------------|
-| Systray         | `App.Tray` - declarative menu tree, checkboxes, submenus, per-item icons; Linux via D-Bus StatusNotifierItem, so no desktop is excluded ||
-| Notifications   | `App.Notify`, `notify.Show`, `ShowOpts`, `Alert`, `Beep`                                                                                |
-| Native dialogs  | `View.Dialog` - open / multi-open / save / directory with filters                                                                       |
-| Clipboard       | `App.Copy` / `App.Paste`                                                                                                                |
-| Single instance | `App.Exec` - later launches forward args and exit; `--new-instance` bypasses                                                            |
-| Autostart       | `App.Autostart()` - XDG `.desktop`, `HKCU\…\Run`, or macOS LaunchAgent/`SMAppService`                                                   |
-| Open / reveal   | `App.Open` / `App.Reveal`                                                                                                               |
-| Runtime icon    | `App.Icon` (best-effort; Windows reads from executable resources)                                                                       |
+### Native dialogs
 
-Only one tray per process (`ErrAlreadyRunning` on a second).
-
-## Window runtime state
-
-`Show`, `Hide` (hide-to-tray: screen + taskbar), `Maximize`/`Minimize` and their
-inverses, `Focus` (caret into the page), `Raise`, and `Maximized` (queries the OS
-- correct after double-clicking a frameless drag area) are all goroutine-safe.
-
-Geometry is deliberately **not mutable at runtime** - Wayland and GTK4 disagree
-on client-side move/resize, so a unified setter would silently fail. Set the
-initial size via `View.Width`/`Height`; for later changes, take the native handle
-with `View.Window` and use the platform API.
-
-### macOS notes
-
-`View.FirstMouse` opts into first-click passthrough (clicks reach an unfocused
-window). Opt in deliberately - the default protects destructive interfaces from
-stray activation clicks. `Focus` recovers focus when your app knowingly took it
-away; prefer it over `Raise`.
-
-## Android
-
-Android is a first-class backend: the same `App`/`View`/bindings/events API runs
-over the Android system WebView (JNI bridge to a small Java host), and
-`App.FS` is served in-process at `https://appkit.localhost/` via
-`WebViewAssetLoader` (no localhost port). `app://` URLs work unchanged - they are
-rewritten to that origin. One fullscreen view per process; window chrome, dialogs,
-reveal and autostart return `ErrUnsupported`; `App.Backend()` is `"android"`.
+Drag-and-drop native file/folder pickers via `View.Dialog` (or the `dialog`
+package directly). Returns chosen paths, or `nil` when cancelled:
 
 ```go
-import "github.com/malivvan/appkit"
+import "github.com/malivvan/appkit/dialog"
 
-func main() {
-	app := &appkit.App{
-		Name: "My App",
-		FS:   frontend, // served at https://appkit.localhost/
-		Exit: true,
-	}
-	view := &appkit.View{URL: "app://app/index.html"}
-	if err := app.Show(view); err != nil { log.Fatal(err) }
-	if err := app.Wait(); err != nil { log.Fatal(err) }
+paths, err := view.Dialog(dialog.Options{
+	Type:      dialog.TypeOpen, // TypeOpenMultiple, TypeSave, TypeDirectory
+	Title:     "Pick an image",
+	Directory: "/home/me/Pictures",
+	Filename:  "output.png",              // for TypeSave
+	Filters:   []dialog.FileFilter{{Name: "Images", Extensions: []string{"png", "jpg"}}},
+})
+```
+
+`dialog.Open(opts)` returns the same result without a view handle. Extensions
+and filters are case-insensitive; leading dots and `*` are normalized.
+
+### Clipboard
+
+```go
+_ = app.Copy([]byte("hello"))
+b, err := app.Paste()
+```
+
+### Notifications
+
+`App.Notify(title, message)` posts a notification named after `App.Name`. The
+`notify` package exposes the full surface:
+
+```go
+import "github.com/malivvan/appkit/notify"
+
+_ = notify.Show("My App", "Build finished", "All tests passed")
+_ = notify.ShowOpts("My App", "Title", "Body", notify.Options{
+	IconData: pngBytes,             // or Icon: "/path/to/icon.png" (not both)
+	Urgency:  notify.UrgencyNormal, // Low / Normal / Critical
+})
+_ = notify.Alert("My App", "Urgent", "Something needs attention")
+_ = notify.Beep(notify.DefaultFreq, notify.DefaultDuration) // Hz, ms
+```
+
+Unsupported environments return `notify.ErrUnsupported`; a platform without a
+working notification mechanism returns `notify.ErrUnavailable` (for example
+macOS requires a bundled `.app` the user granted Notification permission).
+
+### Tray
+
+Declarative tray/menu bar icon. `App.Tray` is installed for the duration of
+`App.Wait`:
+
+```go
+app.Tray = &tray.Config{
+	Tooltip: "My App",
+	OnClick: func() { view.Show() },
+	Items: []tray.Item{
+		{Label: "Show", OnClick: func() { view.Show(); view.Focus(true) }},
+		{Label: "Hide", OnClick: func() { view.Hide() }},
+		{Separator: true},
+		{Label: "Auto-start", Checkbox: true, Checked: true, OnClick: toggleAutostart},
+		{Label: "More", Submenu: []tray.Item{{Label: "Quit", OnClick: app.Quit}}},
+	},
 }
 ```
 
-On Android the build tool injects `appkit.RegisterAndroidMain(main)` via an
-overlay, so `main()` is invoked by the Java host at startup.
+`tray.Config` also has `Title`, `OnDoubleClick`, `OnRightClick`; `tray.Item`
+has `Label`, `Icon []byte`, `Checkbox`, `Checked`, `Disabled`, `Separator`,
+`Submenu`, `OnClick`. For manual control use `tray.Set(id, icon, cfg)`,
+`tray.Run(...)`, `tray.Stop()`, `tray.Remove()`, `tray.Bounds()`. Linux uses
+D-Bus StatusNotifierItem, so it works on every freedesktop desktop. Only one
+tray per process: a second `Set`/`Run` returns `tray.ErrAlreadyRunning`;
+unsupported platforms return `tray.ErrUnsupported`.
 
-### Native features
+### Single instance
 
-`appkit.Android` exposes Android capabilities (all no-ops off Android):
-`Share`, `OpenURL`, `SetKeepAwake`, `SetTorch`, `SafeAreaJSON`, `SetBrightness`,
-`BrightnessJSON`, `AppInfoJSON`, `SetOrientation`, `OrientationJSON`,
-`SetStatusBar`, `BiometricAuthenticate`, `Notify`, `SecureSet`/`SecureGet`/
-`SecureDelete`, `Haptic`, `GetLocation`, `SetMotion`, `SetProximity`, `Speak`,
-`StopSpeak`, `StorageJSON`, `StoragePath`, `PowerJSON`, `NetworkJSON`,
-`SetKeyboardWatch`, `SetScreenProtect`, `CapturePhoto`, `CaptureVideo`,
-`StartForegroundService`, `StopForegroundService`, `AcquireWakeLock`,
-`ReleaseWakeLock`, `RequestIgnoreBatteryOptimization`,
-`IsIgnoringBatteryOptimizations`, `KeepAlive`, `PerformGlobalAction`,
-`DispatchGesture`, `CheckPermission`, `RequestPermission`, `RequestPermissions`.
+Set `App.ID` and `App.Exec`:
 
-`appkit.OnAppEvent(t AppEventType, cb func(map[string]any)) func()` subscribes to
-typed Android events (`EventActivityCreated`, `EventActivityStarted`,
+```go
+app.ID = "com.example.myapp"
+app.Exec = func(args []string) {
+	// Called in the running instance with the later launch's arguments.
+}
+```
+
+A second launch connects over a Unix socket (Linux/BSD/macOS) or named pipe
+(Windows), forwards `os.Args[1:]` to `Exec` in the primary instance, and exits
+successfully. Pass `--new-instance` to bypass the check entirely. `App.ID` is
+required when `App.Exec` is set.
+
+### Autostart
+
+```go
+a := app.Autostart()
+_ = a.Enable("--minimized") // installs login entry; args passed on each launch
+a.Enabled()                 // true when registered
+a.Path()                    // on-disk entry path ("" when disabled)
+a.Backend()                 // smappservice, launchagent, registry-run, xdg-autostart
+_ = a.Disable()
+```
+
+Without an `App.ID` the entry is named from a slug of `App.Name` (or the
+executable name). Unsupported platforms return `appkit.ErrAutostartNotSupported`.
+
+### Open and reveal
+
+```go
+_ = app.Open("https://example.com") // http, https, mailto, file
+_ = app.Reveal("/path/to/file.txt") // show in the OS file manager
+```
+
+`App.Open` returns `appkit.ErrScheme` for any other scheme.
+
+### App icon
+
+`App.Icon` takes PNG bytes for the icon shown by the OS/tray (empty falls back
+to the built-in `app.png`). `appkit.EmbeddedIcon()` returns the built-in PNG and
+`appkit.ScaleIconPNG(png, size)` scales an icon to a square PNG. On Windows the
+app icon is read from the executable resources (packaging embeds it); runtime
+setting is best-effort.
+
+## Android
+
+### How Android apps run
+
+Android is a first-class backend with the same `App`/`View`/bindings/events
+API. appkit compiles your Go app to `libappkit.so` and hosts it in a small
+generated Java shell (package `com.malivvan.appkit`) that owns a fullscreen
+`android.webkit.WebView`:
+
+- `App.FS` is served in-process through `WebViewAssetLoader` at
+  **`https://appkit.localhost/`** (no open ports). `app://` URLs are rewritten
+  to that origin automatically.
+- Only one fullscreen view per process is supported; `ErrMultipleViews` is
+  returned for a second. Window chrome operations are no-ops; `App.Reveal` and
+  autostart return `ErrUnsupported`. `App.Backend()` is `"android"`.
+- The build tool injects `appkit.RegisterAndroidMain(main)` into your package
+  via an overlay, so the Java host invokes your `main()` at startup.
+- On `App.Show`, the Java host injects the bridge runtime script at document
+  start; bindings/events behave exactly as on desktop.
+
+### Android Go API
+
+The Android-only API lives in files compiled with `GOOS=android`
+(`appkit.Android`, `appkit.OnAppEvent`, and the `appkit.Event*` constants). Keep
+references to them in `//go:build android` files (see
+`demo/platform_android.go`) so desktop builds stay portable.
+
+`appkit.Android` is a singleton with native capabilities:
+
+| Group | Methods |
+|---|---|
+| System / UI | `SafeAreaJSON() string` (`{top,bottom,left,right}` px), `SetBrightness(pct int)`, `BrightnessJSON() string`, `AppInfoJSON() string` (`{name,version,build,bundleId}`), `SetOrientation("portrait"\|"landscape"\|"auto")`, `OrientationJSON() string`, `SetStatusBar(json)` (`{"style":"light\|dark\|default","hidden":bool,"color":"#RRGGBB"}`), `SetKeyboardWatch(bool)` (emits `common:keyboard`), `SetScreenProtect(bool)` (FLAG_SECURE) |
+| Actions | `Share(json)` (`{"text","url"}`), `OpenURL(url)`, `SetKeepAwake(bool)`, `SetTorch(bool)`, `Haptic(type)` (`impact-light\|impact-medium\|impact-heavy\|success\|warning\|error\|selection`), `Speak(text)`, `StopSpeak()`, `BiometricAuthenticate(reason)` (emits `common:biometric`), `Notify(json)` (`{"title","body"}`) |
+| Sensors / hardware | `GetLocation()` (emits `common:location`), `SetMotion(bool)` (streams `common:motion`), `SetProximity(bool)` (emits `common:proximity`) |
+| State / storage | `StorageJSON() string` (`{free,total}`), `StoragePath() string`, `PowerJSON() string` (`{level,charging,lowPower}`), `NetworkJSON() string` (`{connected,type}`), `SecureSet(key, value) error`, `SecureGet(key) (string, bool, error)`, `SecureDelete(key) error` (encrypted preferences) |
+| Permissions | `CheckPermission(key) bool`, `RequestPermission(key)` (emits `common:permission`), `RequestPermissions(keys ...string)` |
+| Camera / background | `CapturePhoto(json)`, `CaptureVideo(json)` (emit `common:capture`), `StartForegroundService(json)`, `StopForegroundService()`, `AcquireWakeLock(timeoutMs int)`, `ReleaseWakeLock()`, `RequestIgnoreBatteryOptimization()`, `IsIgnoringBatteryOptimizations() bool`, `KeepAlive(json)` (`{"title","text","wakeLock":bool,"battery":bool}`) |
+| Accessibility | `PerformGlobalAction(action)` (`back/home/recents/notifications/quicksettings/power/lock/screenshot`), `DispatchGesture(json)` (`{"gestures":[{"type":"tap\|swipe\|longpress",...}]}`) |
+
+Complex calls take JSON payloads (documented on each method); asynchronous
+results are delivered to the page through the events bridge as
+`common:*` events (`common:biometric`, `common:location`, `common:permission`,
+`common:capture`, `common:keyboard`, `common:motion`, `common:proximity`).
+
+### App events
+
+```go
+//go:build android
+
+import "github.com/malivvan/appkit"
+
+func watchLifecycle() {
+	off := appkit.OnAppEvent(appkit.EventActivityResumed, func(data map[string]any) {
+		// ...
+	})
+	defer off()
+}
+```
+
+Event types: `EventActivityCreated`, `EventActivityStarted`,
 `EventActivityResumed`, `EventActivityPaused`, `EventActivityStopped`,
 `EventApplicationLowMemory`, `EventBatteryChanged`, `EventNetworkChanged`,
-`EventThemeChanged`, `EventScreenLocked`, `EventScreenUnlocked`).
+`EventThemeChanged`, `EventScreenLocked`, `EventScreenUnlocked`. Events are also
+forwarded to the page's events bridge under their names
+(`android:ActivityResumed`, `android:BatteryChanged`, ...), so JavaScript can
+observe them with `events.on("android:ActivityResumed", handler)`.
 
-### Build tool
+### Build tool and CLI
 
-The build/packaging CLI lives at `./cmd` as its own Go module
-(`github.com/malivvan/appkit/cmd`, with a `replace` to `..`), so its
-dependencies (nFPM, winres, ...) never leak into the appkit library module. The
-CLI module requires Go 1.27.4+ (its packaging dependencies do); the library
-itself requires Go 1.27.1+. It reads `appkit.yml`, searching upward from the
-current directory, or takes a global `--config` path. The repository's showcase app is `./demo`, which ships
-its own `demo/appkit.yml` (responsive desktop + Android UI, Android native
-bridge, and all packaging formats):
+The build/packaging CLI is the separate Go module at **`./cmd`**
+(`github.com/malivvan/appkit/cmd`, with a `replace` to `..`), so packaging
+dependencies (nFPM, winres, ...) never leak into the appkit library. It requires
+Go 1.27.4+. Build it once:
 
 ```sh
 cd cmd
-go build -o ../appkit .                 # or: go run . <command>
+go build -o ../appkit .
 cd ..
-
-./appkit --config demo/appkit.yml doctor --fix --yes   # ensure Android toolchain
-./appkit --config demo/appkit.yml build                # -> demo/bin/appkit-demo.apk
-./appkit --config demo/appkit.yml dev                  # build -> install -> launch -> logs -> watch
-./appkit --config demo/appkit.yml pack --format all    # Android APK + Linux/Windows/macOS packages
-
-./appkit init --scaffold                # new project: appkit.yml + main.go + frontend/
-./appkit perm add camera location       # or --preset remote_control
-
-make demo-apk                           # convenience wrapper for the demo build
-make demo-pack                          # all release packages for the demo
 ```
 
-Commands: `init`, `perm list|add|remove|preset`, `build`, `pack`, `run`, `dev`,
-`device`, `logs`, `clean`, `doctor`, `version`. `appkit.yml` holds the app id,
-name, version, SDK levels, ABIs, permission keys, Go build tags/ldflags, output
-dir and the `package:` section. Permissions are data
-(`appkit.AndroidPermissionCatalog` / `AndroidPermissionPresets`); the manifest
-is generated at build time. Only enabled permission keys are declared: the
-accessibility service, keep-alive foreground service and boot receiver (plus
-library-injected permissions such as `USE_BIOMETRIC`) are omitted unless their
-keys are enabled, so a default `appkit init` + `appkit build` APK does not
-declare sensitive components that Google Play Protect blocks when sideloaded.
-Signed releases read `APPKIT_KEYSTORE_FILE`,
-`APPKIT_KEYSTORE_PASSWORD`, `APPKIT_KEY_ALIAS`, `APPKIT_KEY_PASSWORD`; without
-them release falls back to the debug keystore. `doctor --fix --yes` installs the
-SDK/NDK/JDK on CachyOS/Arch and Ubuntu/Debian; the appkit-managed SDK/NDK live in
-`~/.appkit/sdk` and `~/.appkit/env` is written for your shell.
+It reads `appkit.yml` by searching upward from the current directory, or from
+the global `--config path` flag.
 
-Everything appkit generates for Android lives in `~/.appkit` (override with
+```sh
+# Create a project (appkit.yml + main.go + frontend/index.html)
+./appkit init --scaffold --name "My App" --app-id com.example.myapp
+
+# Install/repair the Android toolchain into ~/.appkit
+./appkit doctor --fix --yes
+
+# Choose Android permissions
+./appkit perm add camera location
+./appkit perm add --preset remote_control
+
+# Build a debug APK -> bin/<name>.apk
+./appkit build
+./appkit build --production          # release APK (keystore via env/config)
+./appkit build --fat                 # arm64-v8a + x86_64
+./appkit build --generate-only       # only sync the Gradle/Java scaffold
+./appkit build --compile-only        # compile libappkit.so, skip Gradle
+
+# Device workflows
+./appkit run                          # build, install, launch on a device
+./appkit dev                          # build -> install -> launch -> logs -> watch
+./appkit dev --watch=false --logs=false
+./appkit device                       # list adb devices
+./appkit logs                         # filtered logcat (--all for everything)
+./appkit clean                        # bin/ + scaffold intermediates (keeps scaffold/cache)
+
+# Desktop and Android release packages
+./appkit pack --format all --output dist
+```
+
+| Command | Purpose / notable flags |
+|---|---|
+| `init` | Write `appkit.yml`; `--name`, `--app-id`, `--scaffold` (also writes `main.go` + `frontend/index.html`), `--force`. |
+| `perm list\|add\|remove\|preset` | Manage permission keys in `appkit.yml`; `add` accepts `--preset NAME`. |
+| `build` | Sync scaffold, compile Go with the NDK, assemble APK; `--production`, `--abi`, `--fat`, `--generate-only`, `--compile-only`. |
+| `run` | Build debug APK, install and launch; `--device serial`. |
+| `dev` | Run + stream logs + rebuild/reinstall on file changes; `--device`, `--watch`, `--logs`, `--abi`. |
+| `device [list]` | List devices reported by `adb`. |
+| `logs` | Stream logcat; `--all` disables the appkit/AndroidRuntime filter. |
+| `clean` | Remove `bin/`, legacy `build/android`, and Gradle intermediates in the scaffold. |
+| `doctor` | Check/fix Go, JDK 17+, SDK, NDK, adb, emulator, udev rules; `--fix`, `--yes`, `--json`, `--udev`, `--compile-sdk`, `--ndk-version`. |
+| `pack` | Build release packages; see [Release packages](#release-packages). |
+| `version` | Print the CLI version. |
+
+Shell completion is available via `appkit completion bash|zsh|fish|powershell`.
+Every command supports `--help`.
+
+### Configuration reference
+
+`appkit.yml` holds the Android target, Go build settings, and optional `package:`
+section. Defaults shown; `appkit init` writes a documented starter file.
+
+```yaml
+app_id: com.example.myapp          # reverse-DNS application id
+name: My App
+version: 1.0.0
+version_code: 1
+
+min_sdk: 24
+target_sdk: 34
+compile_sdk: 35
+
+abis: [arm64-v8a]                  # arm64-v8a, armeabi-v7a, x86_64, x86
+permissions: []                    # canonical keys, see `appkit perm list`
+
+go:
+  tags: [android]
+  ldflags: ""                      # default "-s -w -buildid="
+  dir: "."                         # directory of the main package
+
+build:
+  output_dir: bin
+
+keystore:                          # optional; env vars take precedence
+  file: release.jks
+
+package:                           # used by `appkit pack` (optional)
+  name: my-app
+  maintainer: "Me <me@example.com>"
+  description: "My app"
+  homepage: "https://example.com"
+  license: "MIT"
+  binary: my-app
+  backend: gtk4                    # gtk3 or gtk4 (Linux runtime deps)
+  architectures: [amd64, arm64]    # default GOARCH list for pack
+  formats: [android, deb, rpm, apk, ipk, arch, msi, darwin]
+  depends: []                      # extra runtime dependencies for Linux packages
+  icon: icon.png                   # PNG icon; defaults to appkit's built-in icon
+  desktop: true                    # .desktop / Windows shortcuts / macOS .app
+```
+
+### Permissions and signing
+
+Android permissions are data, not hard-coded manifest edits. `appkit perm list`
+prints the catalog (`camera`, `location`, `microphone`, `contacts`, `storage`,
+`notifications`, `accessibility`, `foreground_service`, `boot`, `overlay`,
+`bluetooth`, `biometric`, ...) and the named presets (`keepalive`,
+`remote_control`). The harmless defaults (`internet`, `network_state`,
+`wifi_state`, `vibrate`, `wake_lock`) are always emitted.
+
+Sensitive manifest components are **permission-gated**: the accessibility
+service (`accessibility`), the keep-alive foreground service
+(`foreground_service`), the boot receiver (`boot`), and library-injected
+permissions such as `USE_BIOMETRIC` are only declared when their key is
+enabled. A default `appkit init` + `appkit build` APK therefore avoids the
+sensitive components that trigger Google Play Protect's sideload block.
+
+Release APKs read the keystore from environment variables (which override the
+`keystore.file` config):
+
+```sh
+export APPKIT_KEYSTORE_FILE=/path/to/release.jks
+export APPKIT_KEYSTORE_PASSWORD=...
+export APPKIT_KEY_ALIAS=...
+export APPKIT_KEY_PASSWORD=...
+```
+
+Without them a release build falls back to the debug keystore (suitable for
+testing, not distribution).
+
+### Toolchain and scaffold layout
+
+Everything appkit generates for Android lives in **`~/.appkit`** (override with
 `APPKIT_HOME`):
 
 ```
-~/.appkit/env                                  shell environment (ANDROID_HOME, NDK, PATH)
-~/.appkit/sdk/                                 managed Android SDK + NDK
-~/.appkit/projects/<project>-<hash>/           persistent Gradle/Java scaffold per project
+~/.appkit/env                                    shell environment (ANDROID_HOME, NDK, PATH)
+~/.appkit/sdk/                                   managed Android SDK + NDK
+~/.appkit/projects/<project>-<hash>/             persistent Gradle/Java scaffold per project
 ~/.appkit/projects/<project>-<hash>/gradle-home/ per-project Gradle cache (GRADLE_USER_HOME)
 ```
 
-A project repository only carries `appkit.yml`, its Go sources and web assets
-(for example `frontend/` or `demo/assets/`) - never Java or Gradle files. The embedded Gradle/Java host template is
-rendered into the project's scaffold under `~/.appkit/projects/`, and the
-scaffold is re-synced with the current `appkit.yml` and embedded template before
-every build/compile/assemble step, so config changes, template fixes and appkit
-updates always reach the next build. The scaffold persists between builds for
-incremental Gradle caches; only the APK is copied back into `build.output_dir`.
-Gradle caching is enabled per project automatically: the Gradle wrapper,
-dependency caches and the local build cache (`org.gradle.caching=true`) live in
-the scaffold's `gradle-home/` directory, which appkit passes as
-`GRADLE_USER_HOME` (an explicitly set `GRADLE_USER_HOME` in your environment is
-still respected). `appkit clean` removes `bin/` (plus any legacy project-local
-`build/android`) and Gradle intermediates while keeping the scaffold sources
-and the per-project Gradle cache for fast rebuilds.
+`appkit doctor --fix --yes` installs missing packages on CachyOS/Arch (pacman)
+and Ubuntu/Debian (apt), installs the Android SDK/NDK into `~/.appkit/sdk`, and
+writes `~/.appkit/env` for your shell. It checks Go, JDK 17+, command-line
+tools, platform/build-tools, NDK, adb, emulator and connected devices; `--udev`
+installs USB device rules. The scaffold for a project is keyed by its canonical
+root path and re-synced with the current `appkit.yml` and the embedded
+Gradle/Java template before every generate/compile/assemble step, so config
+changes and appkit updates always reach the next build. Only changed template
+files are rewritten (keeping Gradle incremental), and files removed from the
+template are pruned. Your repository carries only `appkit.yml`, Go sources and
+web assets - never Java or Gradle files.
 
-Every command has built-in help (`appkit <command> --help`), a global `--config`
-flag, and shell completion via `appkit completion bash|zsh|fish|powershell`.
+Gradle caching is per project: the wrapper distribution, dependency cache and
+local build cache (`org.gradle.caching=true`) live in the scaffold's
+`gradle-home/`, passed as `GRADLE_USER_HOME` (an explicitly set
+`GRADLE_USER_HOME` in your environment is still respected). `appkit clean`
+removes `bin/`, any legacy project-local `build/android`, and Gradle
+intermediates while keeping the scaffold sources and the Gradle cache.
 
-### Release packages (`pack`)
+### Release packages
 
-`appkit pack` compiles the desktop app and produces release packages for all
-platforms. Formats are selected with `--format` (comma-separated):
+`appkit pack` compiles the desktop app and builds release packages. Formats are
+comma-separated with `--format`:
 
 | Format | Platform | Tool | Artifact |
 |---|---|---|---|
-| `android` (default) | Android APK | Gradle/NDK | `bin/<app>.apk` |
-| `deb` | Debian/Ubuntu | nFPM | `.deb` |
-| `rpm` | Fedora/RHEL | nFPM | `.rpm` |
+| `android` | Android APK (release by default) | NDK + Gradle | `bin/<app>.apk` |
+| `deb` | Debian / Ubuntu | nFPM | `.deb` |
+| `rpm` | Fedora / RHEL | nFPM | `.rpm` |
 | `apk` | Alpine | nFPM | `.apk` |
 | `ipk` | opkg targets | nFPM | `.ipk` |
-| `arch` / `archlinux` | Arch Linux | nFPM | `.pkg.tar.zst` |
-| `msi` / `windows` | Windows installer | nFPM + winres | `.msi` |
-| `darwin` / `macos` / `osx` | macOS universal | pure Go fat Mach-O + `.icns` | `_darwin_universal` + `.app` |
+| `arch` (`archlinux`, `pacman`) | Arch Linux | nFPM | `.pkg.tar.zst` |
+| `msi` (`windows`) | Windows installer | nFPM + winres | `.msi` |
+| `darwin` (`macos`, `osx`) | macOS universal | pure-Go fat Mach-O + `.icns` | `_darwin_universal` + `.app` |
 
 `--format linux` selects the five Linux formats; `--format all` selects Android
 plus all Linux, Windows and macOS targets. When `--format` is omitted the
-`package.formats` list from `appkit.yml` is used (and may include `android`),
-falling back to `android`. The CI release workflow builds the demo's Android APK
-and every configured package format on tagged releases and attaches them to the
-GitHub release. Tagged releases also publish the cross-compiled CLI binaries
-from `./cmd` as `appkit_<os>_<arch>` (with the release tag injected as the CLI
-version) and the desktop demo binaries from `./demo` as
-`appkit_demo_<os>_<arch>`.
+`package.formats` list from `appkit.yml` is used, falling back to `android`.
 
-Flags: `--backend gtk3|gtk4` (Linux runtime dependencies; default from config or
-`gtk4`), `--arch amd64,arm64` (Linux/Windows; default `package.architectures` or
-host `GOARCH`), `--output DIR` (default `build.output_dir`), `--depends` (extra
-runtime dependencies appended), `--no-desktop` (skip `.desktop` entries, Windows
-shortcuts and the macOS `.app` bundle). macOS always produces a universal
-`amd64`+`arm64` executable regardless of `--arch`.
+Pack flags: `--format`, `--backend gtk3|gtk4` (Linux runtime dependencies),
+`--arch amd64,arm64` (default `package.architectures` or host `GOARCH`),
+`--output DIR` (default `build.output_dir`), `--depends` (extra runtime deps),
+`--no-desktop` (skip `.desktop`, Windows shortcuts and the `.app` bundle), plus
+the Android build flags (`--production`, `--abi`, `--fat`, `--generate-only`,
+`--compile-only`). macOS always builds a universal `amd64`+`arm64` executable
+regardless of `--arch`.
 
-Linux runtime dependencies are selected per format and GTK backend (all the
-other libs appkit loads - glib, gdk-pixbuf, libX11, gio - are transitive
-dependencies of these):
+Linux runtime dependencies are selected per format and GTK backend (glib,
+gdk-pixbuf, libX11 and gio are transitive dependencies):
 
 | Format | gtk3 | gtk4 |
 |---|---|---|
@@ -436,86 +950,135 @@ dependencies of these):
 | rpm | `gtk3`, `webkit2gtk4.1` | `gtk4`, `webkitgtk6.0` |
 | apk (Alpine) | `gtk+3.0`, `webkit2gtk-4.1` | `gtk4.0`, `webkit2gtk-6.0` |
 | arch | `gtk3`, `webkit2gtk-4.1` | `gtk4`, `webkitgtk-6.0` |
-| ipk | *(none by default)* | *(none by default)* |
+| ipk | none by default | none by default |
 
 openSUSE uses different RPM names (`libgtk-3-0`, `libwebkit2gtk-4_1-0`,
-`libgtk-4-1`, `libwebkitgtk-6_0-4`) and opkg targets vary: use `package.depends`
-or `--depends` to add/override dependencies. The Windows MSI installs the
-executable under `Program Files/<name>/`, embeds the icon, manifest and version
-info into the `.exe`, and (unless `--no-desktop`) creates Start Menu and Desktop
-shortcuts. The macOS output is a universal Mach-O executable plus a
-`<Display Name>.app` bundle with `Info.plist` and an `.icns` icon.
+`libgtk-4-1`, `libwebkitgtk-6_0-4`) and opkg targets vary - add or override
+with `package.depends` / `--depends`. The Windows MSI installs under
+`Program Files/<name>/`, embeds the icon, manifest and version info into the
+`.exe`, and (unless `--no-desktop`) creates Start Menu and Desktop shortcuts.
+The macOS output is a universal Mach-O executable plus a
+`<Display Name>.app` bundle with `Info.plist` and `.icns`.
 
-```yaml
-package:
-  name: my-app
-  maintainer: "Me <me@example.com>"
-  description: "My app"
-  homepage: "https://example.com"
-  license: "MIT"
-  binary: my-app
-  backend: gtk4
-  architectures: [amd64, arm64]
-  formats: [deb, rpm, apk, ipk, arch, msi, darwin]
-  depends: []          # extra deps appended for Linux packages
-  icon: icon.png       # PNG icon; default appkit's built-in icon
-  desktop: true        # .desktop / Windows shortcuts / macOS .app bundle
-```
+`package.icon` (PNG) is applied on every target: Linux hicolor icons
+(16–256 px) and the `.desktop` entry, the Windows `.exe` resource and MSI
+shortcut icon, the macOS `.icns`, and the Android launcher mipmaps
+(`ic_launcher.png` / `ic_launcher_round.png`, 48–192 px). When unset, appkit's
+built-in icon is used everywhere.
 
-`package.icon` accepts a PNG and is applied on every target: Linux hicolor
-theme icons (16-256 px) plus the `.desktop` `Icon=` entry, the Windows `.exe`
-resource and MSI shortcut icon, the macOS `.icns` in the `.app` bundle, and the
-Android launcher mipmaps (`ic_launcher.png` / `ic_launcher_round.png`, 48-192
-px, generated at scaffold-sync time). When unset, appkit's built-in icon
-(`app.png`) is used on every platform, Android included.
+On tagged releases (`v*`), CI publishes the cross-compiled CLI binaries from
+`./cmd` as `appkit_<os>_<arch>` (with the tag injected as the CLI version), the
+desktop demo binaries from `./demo` as `appkit_demo_<os>_<arch>`, the demo's
+Android APK and desktop packages (deb/rpm/apk/ipk/arch/MSI/macOS archive), and a
+`SHA256SUMS` file.
 
-## Demos & testing
+## Demo and testing
 
 `./demo` is the single showcase app for every platform - desktop and Android -
-and carries `demo/appkit.yml` for the Android target and packaging. The same
-page is loaded on desktop (custom borderless chrome) and on Android (fullscreen,
-responsive touch layout with safe-area insets and a Mobile section wired to
+carrying `demo/appkit.yml` with Android and packaging settings. The same page
+runs on desktop (custom frameless chrome, drag regions, bindings, events,
+dialogs, clipboard, notifications, tray, autostart, Open/Reveal, security) and
+on Android (responsive touch layout, safe-area insets, Mobile section wired to
 `appkit.Android.*`; desktop-only sections hide themselves).
 
-```bash
-go run ./demo             # desktop showcase window (custom chrome, all features)
-go run ./demo -frame      # the same showcase with the OS window frame
+```sh
+go run ./demo             # desktop showcase (custom chrome, all features)
+go run ./demo -frame      # showcase with the OS window frame
 go run ./demo -http       # UI over loopback http://localhost (App.HTTP)
-go run ./demo -tray       # showcase + tray
-go run ./demo -selftest   # automated desktop self test, exit 0/1
+go run ./demo -tray       # showcase + tray menu
+go run ./demo -selftest   # automated desktop self test, exits 0/1
+```
 
-# Android showcase + packages (needs the appkit toolchain)
+Android demo build/packages:
+
+```sh
 cd cmd && go build -o ../appkit . && cd ..
 ./appkit --config demo/appkit.yml doctor --fix --yes
-./appkit --config demo/appkit.yml build        # -> demo/bin/appkit-demo.apk
-./appkit --config demo/appkit.yml pack         # Android APK + desktop packages
+./appkit --config demo/appkit.yml build      # -> demo/bin/appkit-demo.apk
+./appkit --config demo/appkit.yml pack       # Android APK + desktop packages
 ```
 
-```bash
+`./demo --selftest` covers bridge echo, all binding forms, events round trip,
+clipboard, autostart, drag regions, stable ids, the SharedArrayBuffer context,
+and the maximize toggle; on Android it skips desktop-only checks and exercises
+the Mobile/Android bridge section.
+
+Testing:
+
+```sh
 go test ./...             # unit + GUI smoke tests (GUI tests self-skip headless)
-go test -short ./...      # headless-only
+go test -short ./...      # headless-only (skips GUI scenarios)
 xvfb-run -a go test ./... # Linux GUI tests under Xvfb
+go test -race ./...       # race detector
 ```
 
-Standalone subpackage demos: `tray/demo`, `notify/demo`, `dialog/demo`.
-`make all` runs build, vet, tests, the import check, the cross-build matrix,
-the Android tooling build, the `cmd` tool module checks, and the JS-parsing check.
+Standalone subpackage demos live in `tray/demo`, `notify/demo`, and
+`dialog/demo`. `make all` runs build, vet, tests, the import check, the
+cross-build matrix, the Android tooling build, the `cmd` module checks, and the
+JS-parsing check (requires Node). Other useful targets: `make test-short`,
+`make cross`, `make cross-bsd`, `make cross-android`, `make demo-apk`,
+`make demo-pack`, `make cmd-build`, `make cmd-vet`, `make cmd-test`.
+
+CI runs gofmt + golangci-lint across darwin/linux/windows, import restrictions,
+the Android tooling build, the `cmd` module checks, unit tests with `-race`
+(coverage is uploaded to Codecov), Linux GTK3/GTK4 tests under Xvfb and
+headless, macOS tests, Windows WebView2 tests, FreeBSD/NetBSD cross-builds and
+lint, the full binary/packaging matrix, and publishes a GitHub release for
+`v*` tags.
 
 ## Troubleshooting
 
-- **"none of [libgtk-3.so.0 …] could be loaded"** - install a WebKitGTK package
-  (see [Requirements](#requirements)) and confirm it is on the loader path:
-  `ldconfig -p | grep -E 'gtk|webkit'`.
-- **Black/blank window on Linux** - another GTK stack may be loaded, or you are
-  missing the matching `libepoxy`/GPU driver; try `APPKIT_BACKEND` to pin a
-  stack, or run under `xvfb-run` to isolate display issues.
-- **No window on a headless box** - there is no display; use `xvfb-run -a`.
-- **Notifications do nothing on macOS** - UserNotifications need a bundled
-  `.app` the user has granted permission; `ErrUnavailable` is returned otherwise.
-- **WebView2 missing on Windows** - install the Evergreen runtime (the app
-  returns a clear error rather than crashing).
+- **`none of [libgtk-3.so.0 …] could be loaded`** - install a WebKitGTK
+  runtime (see [Installation](#installation)) and confirm it is on the loader
+  path: `ldconfig -p | grep -E 'gtk|webkit'`.
+- **Black/blank window on Linux** - another GTK stack may be loaded, or a
+  matching `libepoxy`/GPU driver is missing; pin a backend with
+  `APPKIT_BACKEND=webkit2gtk-4.1` or `APPKIT_BACKEND=webkitgtk-6.0`, or run
+  under `xvfb-run -a` to isolate display issues.
+- **No window on a headless box** - there is no display; run under
+  `xvfb-run -a`.
+- **Buttons in the title bar do not click** - the drag region swallows clicks;
+  add `-app-region: no-drag` to interactive children.
+- **CSP blocks a resource or script** - adjust `App.Security.CSP` (or `DevCSP`
+  for debug builds) and watch the web console; on Linux appkit's CSP is a
+  document-start meta policy (see [Security](#security)).
+- **Windows: WebView2 missing** - install the Evergreen WebView2 Runtime; the
+  app returns a clear error instead of crashing. Use `WEBVIEW2_DEBUG=1` for
+  engine diagnostics.
+- **macOS notifications do nothing** - UserNotifications require a bundled
+  `.app` the user granted permission; otherwise `ErrUnavailable` is returned.
+- **`appkit.Android` undefined on desktop** - the Android API only compiles for
+  `GOOS=android`; guard it in a `//go:build android` file (see
+  `demo/platform_android.go`).
+- **Android toolchain issues** - run `appkit doctor` (or `doctor --fix --yes`);
+  the managed SDK/NDK live in `~/.appkit/sdk`.
 
+## Contributing
+
+Read [AGENTS.md](AGENTS.md) first - it is the repository contract (no cgo except
+the Android JNI bridge, runtime-loaded platform libraries via purego,
+kind-dispatched bindings with no reflection walking, declarative `App`/`View`
+settings, and the build matrix that must stay green). Before submitting run:
+
+```sh
+gofmt -l .
+go vet ./...
+go test -short ./... && go test ./...
+go test -run 'Script|Bridge' -count=1 .
+make check-imports
+make cross cross-bsd cross-android
+make cmd-build cmd-vet cmd-test
+```
+
+Java files live only in `android/template/` (the embedded Android host
+template); desktop changes belong in the root `app_*`, `lib_*`, `bind_*`,
+`view_*` files, and companion packages live under `dialog/`, `notify/`, `tray/`.
+
+## Platform scope
+
+appkit targets desktop platforms (Linux/BSD, macOS, Windows) and Android.
+**iOS is not supported and there are no plans to add iOS support.**
 
 ## License
 
-See [`LICENSE`](LICENSE).
+[MIT](LICENSE)

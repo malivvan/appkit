@@ -462,6 +462,12 @@ pending.then(function(v) {
 
 // --- argument scope validation tests ---
 
+// tempOutsidePath returns a path outside os.TempDir(). On macOS os.TempDir()
+// can end with a path separator, so clean it before taking the parent.
+func tempOutsidePath(name string) string {
+	return filepath.Join(filepath.Dir(filepath.Clean(os.TempDir())), name)
+}
+
 func resetScopeRegistryForTest() {
 	scopeMu.Lock()
 	scopeRegistry = map[string]scopeSpec{}
@@ -584,7 +590,7 @@ func TestCheckScope(t *testing.T) {
 	if err := w.checkScope("secured.read", good); err != nil {
 		t.Fatalf("checkScope(good) = %v", err)
 	}
-	badPath, _ := json.Marshal([]string{filepath.Join(filepath.Dir(os.TempDir()), "outside.txt"), "https://api.example.com/v1"})
+	badPath, _ := json.Marshal([]string{tempOutsidePath("outside.txt"), "https://api.example.com/v1"})
 	if err := w.checkScope("secured.read", badPath); err == nil {
 		t.Fatal("outside path accepted")
 	}
@@ -622,7 +628,7 @@ func TestCheckScopeAccessorSlot(t *testing.T) {
 		},
 	}
 	w := &webview{security: vs}
-	outside, _ := json.Marshal([]string{filepath.Join(filepath.Dir(os.TempDir()), "outside.txt")})
+	outside, _ := json.Marshal([]string{tempOutsidePath("outside.txt")})
 	if err := w.checkScope("demo.write\x00set", outside); err == nil {
 		t.Fatal("accessor setter slot bypassed scope validation")
 	}
