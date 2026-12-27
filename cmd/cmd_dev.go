@@ -1,0 +1,452 @@
+//go:build !android
+
+package main
+
+import (
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	android "github.com/malivvan/appkit/android"
+)
+
+func newDevCmd() *cobra.Command {
+	var device, abi string
+	var watch, logs bool
+	var interval time.Duration
+	cmd := &cobra.Command{
+		Use:   "dev",
+		Short: "Fast iteration loop: build → install → launch → logs → watch",
+		Long: `Build a debug APK, install and launch it on a connected device or a local
+emulator, stream filtered logcat, and (unless --watch=false) rebuild, reinstall
+and relaunch whenever source files under the project change.
+
+If no device is connected, the first available AVD emulator is started.`,
+		Example: `  appkit dev
+  appkit dev --device emulator-5554
+  appkit dev --watch=false --logs=false
+  appkit dev --interval 5s`,
+		Args: cobra.NoArgs,
+		RunE: func(*cobra.Command, []string) error {
+			return runDev(device, abi, watch, logs, interval)
+		},
+	}
+	f := cmd.Flags()
+	f.StringVar(&device, "device", "", "device serial (default: connected device, else emulator)")
+	f.BoolVar(&watch, "watch", true, "rebuild and reinstall on file changes (use --watch=false to disable)")
+	f.BoolVar(&logs, "logs", true, "stream filtered logcat after launch (use --logs=false to disable)")
+	f.DurationVar(&interval, "interval", 2*time.Second, "watch poll interval")
+	f.StringVar(&abi, "abi", "", "override ABIs (comma-separated)")
+	return cmd
+}
+
+// runDev is the fast iteration loop: build a debug APK, install and launch it
+// on a connected device or a local emulator, stream logs, and (with watch,
+// the default) rebuild + reinstall + relaunch when source files change.
+func runDev(device, abi string, watch, logs bool, interval time.Duration) error {
+	lc, err := loadConfig(configPathFlag)
+	if err != nil {
+		return err
+	}
+	cfg := lc.cfg
+	if abi != "" {
+		cfg.ABIs = splitList(abi)
+	}
+	if err := cfg.Validate(); err != nil {
+		return err
+	}
+
+	adb, err := android.AdbPath()
+	if err != nil {
+		return fmt.Errorf("adb not found (run `appkit doctor --fix --yes`): %w", err)
+	}
+
+	serial := device
+	if serial == "" {
+		serial = pickDevDevice(adb)
+	}
+	if serial == "" {
+		Info(Dim("no device connected — starting a local emulator…"))
+		serial, err = startEmulator(adb)
+		if err != nil {
+			return fmt.Errorf("no development device or emulator available: %w", err)
+		}
+	}
+
+	// Emulators run the host ABI; make sure it is in the ABI list.
+	if strings.HasPrefix(serial, "emulator-") {
+		host := hostEmulatorABI()
+		if !containsString(cfg.ABIs, host) {
+			cfg.ABIs = append(cfg.ABIs, host)
+		}
+	}
+	// Re-validate in case ABIs changed.
+	if err := cfg.Validate(); err != nil {
+		return err
+	}
+
+	Section("Development")
+	Printf("  %s %s   %s %s\n",
+		Dim("target"), Cyan(serial),
+		Dim("abis"), Cyan(strings.Join(cfg.ABIs, ", ")))
+
+	// Initial build + install + launch.
+	if err := devCycle(cfg, adb, serial, lc.root); err != nil {
+		return err
+	}
+
+	if logs {
+		go streamLogs(adb, serial)
+	}
+	if !watch {
+		// Keep logs streaming if enabled.
+		if logs {
+			select {}
+		}
+		return nil
+	}
+
+	Info(Dim("watching for changes (Ctrl-C to stop)…"))
+	fingerprint := watchFingerprint(lc.root)
+	for {
+		time.Sleep(interval)
+		next := watchFingerprint(lc.root)
+		if next == fingerprint {
+			continue
+		}
+		fingerprint = next
+		// Reload the config in case appkit.yml changed.
+		if reloaded, err := android.Load(lc.path); err == nil {
+			if abi != "" {
+				reloaded.ABIs = splitList(abi)
+			}
+			if strings.HasPrefix(serial, "emulator-") {
+				host := hostEmulatorABI()
+				if !containsString(reloaded.ABIs, host) {
+					reloaded.ABIs = append(reloaded.ABIs, host)
+				}
+			}
+			if err := reloaded.Validate(); err == nil {
+				cfg = reloaded
+			} else {
+				Warning("appkit.yml invalid: " + err.Error())
+			}
+		}
+		Section("Change detected — rebuilding")
+		if err := devCycle(cfg, adb, serial, lc.root); err != nil {
+			Failure("dev rebuild failed: " + err.Error())
+			Info(Dim("still watching for changes…"))
+		}
+	}
+}
+
+// devCycle builds a debug APK, installs it and launches the main activity.
+func devCycle(cfg *android.Config, adb, serial, rootDir string) error {
+	apk, err := buildWithUI(cfg, false, rootDir)
+	if err != nil {
+		return err
+	}
+	Step("installing on " + Cyan(serial))
+	if err := adbRunQuiet(adb, serial, "install", "-r", apk); err != nil {
+		return fmt.Errorf("adb install failed: %w", err)
+	}
+	component := cfg.AppID + "/com.malivvan.appkit.MainActivity"
+	Step("launching " + Cyan(cfg.AppID))
+	if err := adbRunQuiet(adb, serial, "shell", "am", "start", "-n", component); err != nil {
+		return fmt.Errorf("launch failed: %w", err)
+	}
+	Success("installed and launched " + Cyan(cfg.AppID))
+	return nil
+}
+
+func newDeviceCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "device [list]",
+		Short: "List connected Android devices",
+		Long:  `List devices reported by adb ("appkit device" and "appkit device list" are equivalent).`,
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(_ *cobra.Command, args []string) error {
+			if len(args) > 0 && args[0] != "list" {
+				return fmt.Errorf("device: unknown subcommand %q", args[0])
+			}
+			adb, err := android.AdbPath()
+			if err != nil {
+				return fmt.Errorf("adb not found: %w", err)
+			}
+			Section("Connected devices")
+			c := exec.Command(adb, "devices", "-l")
+			c.Stdout = os.Stdout
+			c.Stderr = os.Stderr
+			return c.Run()
+		},
+	}
+}
+
+func newLogsCmd() *cobra.Command {
+	var all bool
+	cmd := &cobra.Command{
+		Use:   "logs",
+		Short: "Stream Android logcat",
+		Long: `Stream logcat from the connected device. By default only lines mentioning
+appkit or AndroidRuntime are shown; use --all for the full log.`,
+		Args: cobra.NoArgs,
+		RunE: func(*cobra.Command, []string) error { return runLogs(all) },
+	}
+	cmd.Flags().BoolVar(&all, "all", false, "show all logcat lines")
+	return cmd
+}
+
+func runLogs(all bool) error {
+	adb, err := android.AdbPath()
+	if err != nil {
+		return fmt.Errorf("adb not found: %w", err)
+	}
+	var c *exec.Cmd
+	if all {
+		c = exec.Command(adb, "logcat", "-v", "time")
+		c.Stdout = os.Stdout
+		c.Stderr = os.Stderr
+		Info(Dim("streaming full logcat (Ctrl-C to stop)…"))
+		return c.Run()
+	}
+	c = exec.Command(adb, "logcat", "-v", "time")
+	Info(Dim("streaming logcat (Ctrl-C to stop)…"))
+	return filterLogcat(c)
+}
+
+func newCleanCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "clean",
+		Short: "Remove build artifacts (build/android and bin/)",
+		Args:  cobra.NoArgs,
+		RunE: func(*cobra.Command, []string) error {
+			lc, err := loadConfig(configPathFlag)
+			if err != nil {
+				return err
+			}
+			if err := android.Clean(lc.root); err != nil {
+				return err
+			}
+			Success("cleaned " + Cyan("build/android") + " and " + Cyan("bin"))
+			return nil
+		},
+	}
+}
+
+func firstDevice(adb string) string {
+	out, err := exec.Command(adb, "devices").Output()
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) >= 2 && fields[1] == "device" {
+			return fields[0]
+		}
+	}
+	return ""
+}
+
+func filterLogcat(c *exec.Cmd) error {
+	stdout, err := c.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	c.Stderr = os.Stderr
+	if err := c.Start(); err != nil {
+		return err
+	}
+	buf := make([]byte, 4096)
+	for {
+		n, err := stdout.Read(buf)
+		if n > 0 {
+			for _, line := range strings.Split(string(buf[:n]), "\n") {
+				if line == "" {
+					continue
+				}
+				low := strings.ToLower(line)
+				if strings.Contains(low, "appkit") || strings.Contains(low, "androidruntime") {
+					fmt.Println(line)
+				}
+			}
+		}
+		if err != nil {
+			break
+		}
+	}
+	return c.Wait()
+}
+
+// adbRunQuiet runs an adb command for a device, returning its output only when
+// the command fails (keeps the tool's own output clean).
+func adbRunQuiet(adb, serial string, args ...string) error {
+	all := append([]string{"-s", serial}, args...)
+	out, err := exec.Command(adb, all...).CombinedOutput()
+	if err != nil {
+		if msg := strings.TrimSpace(string(out)); msg != "" {
+			return fmt.Errorf("%w: %s", err, msg)
+		}
+		return err
+	}
+	return nil
+}
+
+func streamLogs(adb, serial string) {
+	c := exec.Command(adb, "-s", serial, "logcat", "-v", "time")
+	_ = filterLogcat(c)
+}
+
+type adbDevice struct {
+	serial   string
+	emulator bool
+	state    string
+}
+
+func listADBDevices(adb string) []adbDevice {
+	out, err := exec.Command(adb, "devices").Output()
+	if err != nil {
+		return nil
+	}
+	var devs []adbDevice
+	for _, line := range strings.Split(string(out), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		serial, state := fields[0], fields[1]
+		if serial == "List" || strings.HasPrefix(serial, "*") {
+			continue
+		}
+		if state == "device" {
+			devs = append(devs, adbDevice{serial: serial, emulator: strings.HasPrefix(serial, "emulator-"), state: state})
+		}
+	}
+	return devs
+}
+
+// pickDevDevice prefers a physical device, then an emulator.
+func pickDevDevice(adb string) string {
+	devs := listADBDevices(adb)
+	for _, d := range devs {
+		if !d.emulator {
+			return d.serial
+		}
+	}
+	for _, d := range devs {
+		if d.emulator {
+			return d.serial
+		}
+	}
+	return ""
+}
+
+func hostEmulatorABI() string {
+	if runtime.GOARCH == "arm64" {
+		return "arm64-v8a"
+	}
+	return "x86_64"
+}
+
+// startEmulator launches the first available AVD and waits for it to boot.
+func startEmulator(adb string) (string, error) {
+	sdk, err := android.FindSDK()
+	if err != nil {
+		return "", err
+	}
+	emu := filepath.Join(sdk, "emulator", "emulator")
+	if !pathExists(emu) {
+		if p, err := exec.LookPath("emulator"); err == nil {
+			emu = p
+		} else {
+			return "", fmt.Errorf("emulator binary not found (install it with `sdkmanager emulator`)")
+		}
+	}
+	out, err := exec.Command(emu, "-list-avds").Output()
+	if err != nil {
+		return "", fmt.Errorf("emulator -list-avds failed: %w", err)
+	}
+	var avds []string
+	for _, line := range strings.Split(string(out), "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			avds = append(avds, line)
+		}
+	}
+	if len(avds) == 0 {
+		return "", fmt.Errorf("no AVD found; create one:\n  avdmanager create avd --name appkit --package 'system-images;android-35;google_apis;%s' --device pixel_7", hostEmulatorABI())
+	}
+
+	name := avds[0]
+	Step(fmt.Sprintf("starting emulator %s…", Cyan(name)))
+	cmd := exec.Command(emu, "-avd", name, "-no-snapshot-load")
+	if err := cmd.Start(); err != nil {
+		return "", fmt.Errorf("failed to start emulator: %w", err)
+	}
+
+	// Wait for an emulator to appear and finish booting (up to 180s).
+	for i := 0; i < 180; i++ {
+		serial := ""
+		for _, d := range listADBDevices(adb) {
+			if d.emulator {
+				serial = d.serial
+				break
+			}
+		}
+		if serial != "" {
+			out, err := exec.Command(adb, "-s", serial, "shell", "getprop", "sys.boot_completed").Output()
+			if err == nil && strings.TrimSpace(string(out)) == "1" {
+				return serial, nil
+			}
+		}
+		time.Sleep(time.Second)
+	}
+	return "", fmt.Errorf("emulator did not boot within 180s")
+}
+
+// watchFingerprint hashes the mtime+size of every source file under root,
+// skipping build outputs and VCS/dependency dirs.
+func watchFingerprint(root string) uint64 {
+	var h uint64 = 1469598103934665603
+	const prime = 1099511628211
+	mix := func(s string) {
+		for i := 0; i < len(s); i++ {
+			h ^= uint64(s[i])
+			h *= prime
+		}
+	}
+	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if p != root {
+				switch d.Name() {
+				case ".git", "build", "bin", "tmp", "node_modules", ".idea", ".gradle", "vendor":
+					return filepath.SkipDir
+				}
+			}
+			return nil
+		}
+		switch strings.ToLower(filepath.Ext(p)) {
+		case ".go", ".html", ".htm", ".js", ".mjs", ".css", ".json", ".yml", ".yaml",
+			".svg", ".png", ".wasm", ".ts", ".tsx", ".jsx":
+		default:
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return nil
+		}
+		mix(p)
+		mix(info.ModTime().UTC().String())
+		mix(fmt.Sprintf("%d", info.Size()))
+		return nil
+	})
+	return h
+}

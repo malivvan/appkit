@@ -3,6 +3,7 @@
 package main
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -10,11 +11,21 @@ import (
 	android "github.com/malivvan/appkit/android"
 )
 
+// runCLI executes the root command with args, discarding Cobra's own output.
+func runCLI(t *testing.T, args ...string) error {
+	t.Helper()
+	root := newRootCmd()
+	root.SetArgs(args)
+	root.SetOut(io.Discard)
+	root.SetErr(io.Discard)
+	return root.Execute()
+}
+
 func TestInitAndPermissionsFlow(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
 
-	if err := cmdInit([]string{"--name", "Demo App", "--app-id", "com.example.demo", "--scaffold"}); err != nil {
+	if err := runCLI(t, "init", "--name", "Demo App", "--app-id", "com.example.demo", "--scaffold"); err != nil {
 		t.Fatalf("init: %v", err)
 	}
 	for _, f := range []string{"appkit.yml", "main.go", filepath.Join("frontend", "index.html")} {
@@ -30,13 +41,13 @@ func TestInitAndPermissionsFlow(t *testing.T) {
 		t.Errorf("config not applied: %+v", cfg)
 	}
 
-	if err := cmdPerm([]string{"add", "--preset", "remote_control"}); err != nil {
+	if err := runCLI(t, "perm", "add", "--preset", "remote_control"); err != nil {
 		t.Fatalf("add preset: %v", err)
 	}
-	if err := cmdPerm([]string{"add", "camera"}); err != nil {
+	if err := runCLI(t, "perm", "add", "camera"); err != nil {
 		t.Fatalf("add camera: %v", err)
 	}
-	if err := cmdPerm([]string{"remove", "camera"}); err != nil {
+	if err := runCLI(t, "perm", "remove", "camera"); err != nil {
 		t.Fatalf("remove camera: %v", err)
 	}
 	cfg, _ = android.Load("appkit.yml")
@@ -46,13 +57,13 @@ func TestInitAndPermissionsFlow(t *testing.T) {
 	if containsString(cfg.Permissions, "camera") {
 		t.Error("camera should have been removed")
 	}
-	if err := cmdPerm([]string{"add"}); err == nil {
+	if err := runCLI(t, "perm", "add"); err == nil {
 		t.Error("expected error for add with no keys")
 	}
-	if err := cmdPerm([]string{"remove", "bogus"}); err == nil {
+	if err := runCLI(t, "perm", "remove", "bogus"); err == nil {
 		t.Error("expected error for unknown permission")
 	}
-	if err := cmdPerm([]string{"nope"}); err == nil {
+	if err := runCLI(t, "perm", "nope"); err == nil {
 		t.Error("expected error for unknown subcommand")
 	}
 }
@@ -63,10 +74,10 @@ func TestInitRefusesOverwrite(t *testing.T) {
 	if err := os.WriteFile("appkit.yml", []byte("app_id: com.example.x\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := cmdInit(nil); err == nil {
+	if err := runCLI(t, "init"); err == nil {
 		t.Error("expected error overwriting existing appkit.yml")
 	}
-	if err := cmdInit([]string{"--force", "--app-id", "com.example.y"}); err != nil {
+	if err := runCLI(t, "init", "--force", "--app-id", "com.example.y"); err != nil {
 		t.Errorf("--force init: %v", err)
 	}
 }
@@ -95,5 +106,28 @@ func TestWatchFingerprintDetectsChange(t *testing.T) {
 	}
 	if changed := watchFingerprint(dir); changed == first {
 		t.Error("fingerprint did not change after edit")
+	}
+}
+
+func TestHelpVersionAndCompletion(t *testing.T) {
+	for _, args := range [][]string{
+		{"version"},
+		{"--version"},
+		{"-v"},
+		{"help"},
+		{"build", "--help"},
+		{"pack", "--help"},
+		{"doctor", "--help"},
+		{"completion", "bash"},
+	} {
+		if err := runCLI(t, args...); err != nil {
+			t.Errorf("appkit %v: %v", args, err)
+		}
+	}
+	if err := runCLI(t, "definitely-not-a-command"); err == nil {
+		t.Error("expected error for unknown command")
+	}
+	if err := runCLI(t, "build", "--definitely-not-a-flag"); err == nil {
+		t.Error("expected error for unknown flag")
 	}
 }

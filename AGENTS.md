@@ -95,9 +95,12 @@ the contract: follow it unless a change explicitly and deliberately rewrites it.
   doctor/install, and the embedded Gradle/Java template (`android/template/`,
   package `com.malivvan.appkit`).
 - `cmd/` - the build/packaging CLI, its **own Go module** (`cmd/go.mod`,
-  `replace` to `..`): `cmd/main.go`, `cmd/ui.go`, and the packers (`pack_nfpm.go`
-  for Linux deb/rpm/apk/ipk/arch via nFPM, `pack_msi.go` for Windows MSI via
-  nFPM+winres, `pack_macos.go` for the macOS universal Mach-O + `.app` bundle).
+  `replace` to `..`), built on Cobra (`github.com/spf13/cobra`): `cmd/main.go`
+  (root command + shared helpers), `cmd_init.go`, `cmd_perm.go`, `cmd_build.go`
+  (build/run), `cmd_dev.go` (dev/device/logs/clean), `cmd_doctor.go`, `cmd/ui.go`,
+  and the packers (`pack_nfpm.go` for Linux deb/rpm/apk/ipk/arch via nFPM,
+  `pack_msi.go` for Windows MSI via nFPM+winres, `pack_macos.go` for the macOS
+  universal Mach-O + `.app` bundle).
 - `example/` - nested Go module example app.
 - `demo/` - showcase app with `--selftest` (drives a real view; headless via
   `xvfb-run -a`).

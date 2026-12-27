@@ -5,7 +5,6 @@ package main
 import (
 	"bytes"
 	"errors"
-	"flag"
 	"fmt"
 	"image/png"
 	"os"
@@ -13,6 +12,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/spf13/cobra"
 
 	"github.com/goreleaser/nfpm/v2"
 	_ "github.com/goreleaser/nfpm/v2/apk"
@@ -402,37 +403,73 @@ func desktopEntry(displayName, comment, binary, iconName string) string {
 	return b.String()
 }
 
-// cmdPack builds release packages. Without --format it builds the Android
-// release APK (backwards compatible); with Linux formats it compiles the
-// desktop app and writes nFPM packages for the chosen GTK backend; msi builds a
-// Windows installer and darwin a universal (amd64+arm64) macOS executable and
-// .app bundle.
-func cmdPack(args []string) error {
-	fs := flag.NewFlagSet("pack", flag.ContinueOnError)
-	formatFlag := fs.String("format", "", "comma-separated formats: android, deb, rpm, apk, ipk, arch, msi, darwin (or linux / all)")
-	backendFlag := fs.String("backend", "", "GTK backend for Linux packages: gtk3 or gtk4 (default from config or gtk4)")
-	archFlag := fs.String("arch", "", "comma-separated GOARCH targets for Linux/Windows packages (default from config or host)")
-	outputFlag := fs.String("output", "", "output directory (default from config build.output_dir)")
-	dependsFlag := fs.String("depends", "", "extra runtime package dependencies (appended)")
-	noDesktop := fs.Bool("no-desktop", false, "do not generate .desktop entries, Windows shortcuts or the macOS .app bundle")
-	configPath := fs.String("config", "", "config path")
-	// Android flags (kept for backwards compatibility with `pack --abi ...`).
-	production := fs.Bool("production", true, "build a release APK (Android)")
-	abis := fs.String("abi", "", "comma-separated ABIs (Android)")
-	fat := fs.Bool("fat", false, "build arm64-v8a and x86_64 (Android)")
-	generateOnly := fs.Bool("generate-only", false, "only render the Android Gradle project")
-	compileOnly := fs.Bool("compile-only", false, "render and compile the Android libappkit.so")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
+// packOptions holds the flags for the pack command.
+type packOptions struct {
+	formats   string
+	backend   string
+	arch      string
+	output    string
+	depends   string
+	noDesktop bool
+	// Android-specific flags (kept for backwards compatibility with `pack --abi ...`).
+	production   bool
+	abi          string
+	fat          bool
+	generateOnly bool
+	compileOnly  bool
+}
 
-	lc, err := loadConfig(*configPath)
+func newPackCmd() *cobra.Command {
+	var o packOptions
+	cmd := &cobra.Command{
+		Use:   "pack",
+		Short: "Build release packages (Android APK, Linux, Windows MSI, macOS universal)",
+		Long: `Build release packages configured by appkit.yml's package: section.
+
+Formats (--format, comma-separated):
+  android                  release APK (default; needs the NDK and Gradle)
+  deb, rpm, apk, ipk, arch Linux packages via nFPM
+                           (Debian/Ubuntu, Fedora, Alpine, opkg, Arch)
+  msi                      Windows installer (nFPM + embedded icon/manifest)
+  darwin                   macOS universal (amd64+arm64) Mach-O + .app bundle
+  linux                    all five Linux formats
+  all                      android + all Linux + msi + darwin
+
+When --format is omitted the package.formats list from appkit.yml is used,
+falling back to android. --backend selects the Linux GTK runtime dependencies
+(gtk3 or gtk4; default from config or gtk4).`,
+		Example: `  appkit pack
+  appkit pack --format linux --backend gtk4
+  appkit pack --format deb,rpm,msi,darwin
+  appkit pack --format all --arch amd64,arm64
+  appkit pack --format msi --arch amd64`,
+		Args: cobra.NoArgs,
+		RunE: func(*cobra.Command, []string) error { return runPack(o) },
+	}
+	f := cmd.Flags()
+	f.StringVar(&o.formats, "format", "", "comma-separated formats: android, deb, rpm, apk, ipk, arch, msi, darwin (or linux / all)")
+	f.StringVar(&o.backend, "backend", "", "GTK backend for Linux packages: gtk3 or gtk4 (default from config or gtk4)")
+	f.StringVar(&o.arch, "arch", "", "comma-separated GOARCH targets for Linux/Windows packages (default from config or host)")
+	f.StringVar(&o.output, "output", "", "output directory (default from config build.output_dir)")
+	f.StringVar(&o.depends, "depends", "", "extra runtime package dependencies (appended)")
+	f.BoolVar(&o.noDesktop, "no-desktop", false, "do not generate .desktop entries, Windows shortcuts or the macOS .app bundle")
+	// Android-specific flags.
+	f.BoolVar(&o.production, "production", true, "build a release APK (Android)")
+	f.StringVar(&o.abi, "abi", "", "comma-separated Android ABIs (default from config)")
+	f.BoolVar(&o.fat, "fat", false, "build arm64-v8a and x86_64 (fat APK)")
+	f.BoolVar(&o.generateOnly, "generate-only", false, "only render the Android Gradle project")
+	f.BoolVar(&o.compileOnly, "compile-only", false, "render and compile the Android libappkit.so")
+	return cmd
+}
+
+func runPack(o packOptions) error {
+	lc, err := loadConfig(configPathFlag)
 	if err != nil {
 		return err
 	}
 	cfg := lc.cfg
 
-	formats, err := parsePackFormats(*formatFlag, cfg)
+	formats, err := parsePackFormats(o.formats, cfg)
 	if err != nil {
 		return err
 	}
@@ -455,16 +492,16 @@ func cmdPack(args []string) error {
 	}
 
 	if androidWanted {
-		if *abis != "" {
-			cfg.ABIs = splitList(*abis)
+		if o.abi != "" {
+			cfg.ABIs = splitList(o.abi)
 		}
-		if *fat {
+		if o.fat {
 			cfg.ABIs = mergeUnique(cfg.ABIs, []string{"arm64-v8a", "x86_64"})
 		}
 		if err := cfg.Validate(); err != nil {
 			return err
 		}
-		if *generateOnly {
+		if o.generateOnly {
 			Section("appkit pack — " + Bold(cfg.Name))
 			Step("generating Android project")
 			proj, err := android.GenerateOnly(cfg, lc.root)
@@ -474,7 +511,7 @@ func cmdPack(args []string) error {
 			Success("generated " + Cyan(proj.Dir))
 			return nil
 		}
-		if *compileOnly {
+		if o.compileOnly {
 			Section("appkit pack — " + Bold(cfg.Name))
 			Step("generating Android project")
 			proj, err := android.GenerateOnly(cfg, lc.root)
@@ -488,7 +525,7 @@ func cmdPack(args []string) error {
 			Success("compiled " + Cyan("libappkit.so") + " in " + Cyan(proj.Dir))
 			return nil
 		}
-		apk, err := buildWithUI(cfg, *production, lc.root)
+		apk, err := buildWithUI(cfg, o.production, lc.root)
 		if err != nil {
 			return err
 		}
@@ -496,21 +533,21 @@ func cmdPack(args []string) error {
 	}
 
 	if len(linux) > 0 || msiWanted || darwinWanted {
-		backend := *backendFlag
+		backend := o.backend
 		if backend == "" {
 			backend = cfg.Package.Backend
 		}
 		if backend == "" {
 			backend = "gtk4"
 		}
-		archs := splitList(*archFlag)
+		archs := splitList(o.arch)
 		if len(archs) == 0 {
 			archs = cfg.Package.Architectures
 		}
 		if len(archs) == 0 {
 			archs = []string{runtime.GOARCH}
 		}
-		outputDir := *outputFlag
+		outputDir := o.output
 		if outputDir == "" {
 			outputDir = cfg.Build.OutputDir
 		}
@@ -520,7 +557,7 @@ func cmdPack(args []string) error {
 		if !filepath.IsAbs(outputDir) {
 			outputDir = filepath.Join(lc.root, outputDir)
 		}
-		extra := splitList(*dependsFlag)
+		extra := splitList(o.depends)
 
 		var all []string
 		if len(linux) > 0 {
@@ -532,7 +569,7 @@ func cmdPack(args []string) error {
 				archs:        archs,
 				outputDir:    outputDir,
 				extraDepends: extra,
-				noDesktop:    *noDesktop,
+				noDesktop:    o.noDesktop,
 			})
 			if err != nil {
 				return err
@@ -545,7 +582,7 @@ func cmdPack(args []string) error {
 				rootDir:   lc.root,
 				archs:     archs,
 				outputDir: outputDir,
-				noDesktop: *noDesktop,
+				noDesktop: o.noDesktop,
 			})
 			if err != nil {
 				return err
@@ -557,7 +594,7 @@ func cmdPack(args []string) error {
 				cfg:       cfg,
 				rootDir:   lc.root,
 				outputDir: outputDir,
-				noDesktop: *noDesktop,
+				noDesktop: o.noDesktop,
 			})
 			if err != nil {
 				return err

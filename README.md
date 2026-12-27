@@ -282,6 +282,9 @@ is generated at build time. Signed releases read `APPKIT_KEYSTORE_FILE`,
 them release falls back to the debug keystore. `doctor --fix --yes` installs the
 SDK/NDK/JDK on CachyOS/Arch and Ubuntu/Debian and writes `~/.appkit/env`.
 
+Every command has built-in help (`appkit <command> --help`), a global `--config`
+flag, and shell completion via `appkit completion bash|zsh|fish|powershell`.
+
 ### Release packages (`pack`)
 
 `appkit pack` compiles the desktop app and produces release packages for all
