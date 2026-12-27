@@ -581,6 +581,12 @@ func (a *App) Show(view *View) error {
 	return a.showInitialView(view)
 }
 
+// platformViewShown is an optional per-backend hook invoked once App.Show has
+// finished creating and wiring a view (scripts injected, bindings installed).
+// The Android engine sets it to signal the Java host that the document-start
+// runtime script is complete. Desktop backends leave it nil.
+var platformViewShown func(*View)
+
 func (a *App) showInitialView(view *View) error {
 	s, err := a.begin()
 	if err != nil {
@@ -618,6 +624,9 @@ func (a *App) showInitialView(view *View) error {
 	a.addView(view)
 	if view.URL != "" {
 		w.Navigate(view.URL)
+	}
+	if platformViewShown != nil {
+		platformViewShown(view)
 	}
 	return nil
 }

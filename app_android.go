@@ -1,0 +1,451 @@
+//go:build android
+
+package appkit
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sync"
+	"sync/atomic"
+)
+
+// androidManager is the receiver for all Android-specific native capability
+// methods. The package-level Android singleton is the entry point.
+type androidManager struct{}
+
+// Android exposes Android-specific native capabilities: share, haptics,
+// biometrics, secure storage, sensors, camera, toast, permissions, and more.
+var Android androidManager
+
+func boolToInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// --- Phase A: one-way actions -----------------------------------------------
+
+// Share presents the Android share chooser (Intent.ACTION_SEND). The JSON
+// payload may contain "text" and/or "url" keys.
+func (androidManager) Share(jsonPayload string) { androidBridgeVoidString("share", jsonPayload) }
+
+// OpenURL opens the given URL in the system browser (Intent.ACTION_VIEW).
+func (androidManager) OpenURL(url string) { androidBridgeVoidString("openURL", url) }
+
+// SetKeepAwake adds or clears FLAG_KEEP_SCREEN_ON on the activity window.
+func (androidManager) SetKeepAwake(enabled bool) {
+	androidBridgeVoidInt("setKeepAwake", boolToInt(enabled))
+}
+
+// SetTorch toggles the camera flash via CameraManager.setTorchMode.
+func (androidManager) SetTorch(enabled bool) {
+	androidBridgeVoidInt("setTorch", boolToInt(enabled))
+}
+
+// --- Phase B: state / query -------------------------------------------------
+
+// SafeAreaJSON returns the system-bar insets ({top,bottom,left,right}) in px.
+func (androidManager) SafeAreaJSON() string {
+	s, _ := androidBridgeString("getSafeAreaJson")
+	return s
+}
+
+// SetBrightness sets the window brightness, 0-100 (negative restores default).
+func (androidManager) SetBrightness(pct int) { androidBridgeVoidInt("setBrightness", pct) }
+
+// BrightnessJSON returns the current brightness as {"value":0.0-1.0}.
+func (androidManager) BrightnessJSON() string {
+	s, _ := androidBridgeString("getBrightnessJson")
+	return s
+}
+
+// AppInfoJSON returns {name,version,build,bundleId} for the app.
+func (androidManager) AppInfoJSON() string {
+	s, _ := androidBridgeString("getAppInfoJson")
+	return s
+}
+
+// SetOrientation locks orientation to "portrait", "landscape" or "auto".
+func (androidManager) SetOrientation(mode string) {
+	androidBridgeVoidString("setOrientation", mode)
+}
+
+// OrientationJSON returns the current orientation as {"orientation":"…"}.
+func (androidManager) OrientationJSON() string {
+	s, _ := androidBridgeString("getOrientationJson")
+	return s
+}
+
+// SetStatusBar sets the status-bar appearance. JSON: {"style":"light|dark|
+// default","hidden":bool,"color":"#RRGGBB"(optional)}.
+func (androidManager) SetStatusBar(jsonPayload string) {
+	androidBridgeVoidString("setStatusBar", jsonPayload)
+}
+
+// --- Phase C: async results / permissions -----------------------------------
+
+// BiometricAuthenticate shows the BiometricPrompt. The outcome is delivered to
+// the frontend as the "common:biometric" event {ok, error}.
+func (androidManager) BiometricAuthenticate(reason string) {
+	androidBridgeVoidString("authenticate", reason)
+}
+
+// Notify posts a local notification. JSON: {"title","body"}.
+func (androidManager) Notify(jsonPayload string) {
+	androidBridgeVoidString("postNotification", jsonPayload)
+}
+
+// SecureSet stores a key-value pair in encrypted storage.
+func (androidManager) SecureSet(key, value string) error {
+	if key == "" {
+		return errors.New("secure storage: empty key")
+	}
+	payload, _ := json.Marshal(map[string]string{"key": key, "value": value})
+	s, ok := androidBridgeStringString("secureSet", string(payload))
+	if !ok {
+		return errors.New("secure storage: bridge call failed")
+	}
+	return androidParseOkError(s)
+}
+
+// SecureGet reads a value from encrypted storage.
+func (androidManager) SecureGet(key string) (string, bool, error) {
+	if key == "" {
+		return "", false, errors.New("secure storage: empty key")
+	}
+	s, ok := androidBridgeStringString("secureGet", key)
+	if !ok {
+		return "", false, errors.New("secure storage: bridge call failed")
+	}
+	var env struct {
+		Ok    bool   `json:"ok"`
+		Found bool   `json:"found"`
+		Value string `json:"value"`
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(s), &env); err != nil {
+		return "", false, fmt.Errorf("secure storage: %w", err)
+	}
+	if !env.Ok {
+		return "", false, errors.New("secure storage: " + env.Error)
+	}
+	return env.Value, env.Found, nil
+}
+
+// SecureDelete removes a value from encrypted storage.
+func (androidManager) SecureDelete(key string) error {
+	if key == "" {
+		return errors.New("secure storage: empty key")
+	}
+	s, ok := androidBridgeStringString("secureDelete", key)
+	if !ok {
+		return errors.New("secure storage: bridge call failed")
+	}
+	return androidParseOkError(s)
+}
+
+// --- Phase D: sensors & hardware --------------------------------------------
+
+// Haptic plays a haptic pattern. type: impact-light|impact-medium|impact-heavy|
+// success|warning|error|selection.
+func (androidManager) Haptic(hapticType string) {
+	androidBridgeVoidString("haptic", hapticType)
+}
+
+// GetLocation requests a one-shot location fix. Emits "common:location"
+// {lat,lng,accuracy} or {error}. Requests ACCESS_FINE_LOCATION on first use.
+func (androidManager) GetLocation() { androidBridgeVoid("getLocation") }
+
+// SetMotion starts/stops accelerometer updates, streamed as "common:motion".
+func (androidManager) SetMotion(enabled bool) {
+	androidBridgeVoidInt("setMotion", boolToInt(enabled))
+}
+
+// SetProximity enables/disables the proximity sensor, reported as
+// "common:proximity".
+func (androidManager) SetProximity(enabled bool) {
+	androidBridgeVoidInt("setProximity", boolToInt(enabled))
+}
+
+// Speak speaks text via TextToSpeech.
+func (androidManager) Speak(text string) { androidBridgeVoidString("speak", text) }
+
+// StopSpeak stops any in-progress speech.
+func (androidManager) StopSpeak() { androidBridgeVoid("stopSpeak") }
+
+// StorageJSON returns {"free":bytes,"total":bytes}.
+func (androidManager) StorageJSON() string {
+	s, _ := androidBridgeString("getStorageJson")
+	return s
+}
+
+// StoragePath returns the app's private internal files directory.
+func (androidManager) StoragePath() string {
+	s, _ := androidBridgeString("getStoragePath")
+	return s
+}
+
+// PowerJSON returns {"level":0-1,"charging":bool,"lowPower":bool}.
+func (androidManager) PowerJSON() string {
+	s, _ := androidBridgeString("getPowerJson")
+	return s
+}
+
+// NetworkJSON returns {"connected":bool,"type":"wifi|cellular|ethernet|none"}.
+func (androidManager) NetworkJSON() string {
+	s, _ := androidBridgeString("getNetworkJson")
+	return s
+}
+
+// SetKeyboardWatch toggles "common:keyboard" {visible,height} reporting.
+func (androidManager) SetKeyboardWatch(enabled bool) {
+	androidBridgeVoidInt("setKeyboardWatch", boolToInt(enabled))
+}
+
+// SetScreenProtect toggles FLAG_SECURE (blocks screenshots/recording).
+func (androidManager) SetScreenProtect(enabled bool) {
+	androidBridgeVoidInt("setScreenProtect", boolToInt(enabled))
+}
+
+// --- Phase E: camera & background -------------------------------------------
+
+// CapturePhoto captures a photo with the system camera. The result arrives as
+// the "common:capture" event.
+func (androidManager) CapturePhoto(jsonPayload string) {
+	androidBridgeVoidString("capturePhoto", jsonPayload)
+}
+
+// CaptureVideo captures a video with the system camera.
+func (androidManager) CaptureVideo(jsonPayload string) {
+	androidBridgeVoidString("captureVideo", jsonPayload)
+}
+
+// StartForegroundService starts a keep-alive foreground service.
+func (androidManager) StartForegroundService(jsonPayload string) {
+	androidBridgeVoidString("startForegroundService", jsonPayload)
+}
+
+// StopForegroundService stops the foreground service.
+func (androidManager) StopForegroundService() {
+	androidBridgeVoid("stopForegroundService")
+}
+
+// --- Keep-alive / remote control -------------------------------------------
+
+// AcquireWakeLock acquires a partial wake lock so the CPU keeps running while
+// the screen is off (timeoutMs <= 0 holds until ReleaseWakeLock).
+func (androidManager) AcquireWakeLock(timeoutMs int) {
+	androidBridgeVoidInt("acquireWakeLock", timeoutMs)
+}
+
+// ReleaseWakeLock releases the keep-alive wake lock.
+func (androidManager) ReleaseWakeLock() {
+	androidBridgeVoid("releaseWakeLock")
+}
+
+// RequestIgnoreBatteryOptimization opens the system dialog to exempt the app
+// from battery optimization.
+func (androidManager) RequestIgnoreBatteryOptimization() {
+	androidBridgeVoid("requestIgnoreBatteryOptimization")
+}
+
+// IsIgnoringBatteryOptimizations reports whether the app is exempt from battery
+// optimization.
+func (androidManager) IsIgnoringBatteryOptimizations() bool {
+	s, _ := androidBridgeString("isIgnoringBatteryOptimizations")
+	return s == "true"
+}
+
+// KeepAlive starts maximum keep-alive: foreground service + partial wake lock +
+// battery-optimization request. Json: {"title","text","wakeLock":bool,"battery":bool}.
+func (androidManager) KeepAlive(jsonPayload string) {
+	androidBridgeVoidString("keepAlive", jsonPayload)
+}
+
+// PerformGlobalAction performs an accessibility global action (back/home/
+// recents/notifications/quicksettings/power/lock/screenshot).
+func (androidManager) PerformGlobalAction(action string) {
+	androidBridgeVoidString("performGlobalAction", action)
+}
+
+// DispatchGesture dispatches a gesture through the accessibility service.
+// Json: {"gestures":[{"type":"tap|swipe|longpress","x":..,"y":..,"x2":..,"y2":..,"duration":ms}]}.
+func (androidManager) DispatchGesture(jsonPayload string) {
+	androidBridgeVoidString("dispatchGesture", jsonPayload)
+}
+
+// --- Permissions ------------------------------------------------------------
+
+// CheckPermission reports whether a runtime permission (by canonical key) has
+// been granted.
+func (androidManager) CheckPermission(key string) bool {
+	perm, ok := permissionManifestName(key)
+	if !ok {
+		return false
+	}
+	s, _ := androidBridgeStringString("hasPermission", perm)
+	return s == "true"
+}
+
+// RequestPermission requests a runtime permission (by canonical key). The
+// result is delivered to the frontend as the "common:permission" event
+// {name, granted}.
+func (androidManager) RequestPermission(key string) {
+	perm, ok := permissionManifestName(key)
+	if !ok {
+		return
+	}
+	androidBridgeVoidString("requestPermission", perm)
+}
+
+// RequestPermissions requests several runtime permissions (by canonical key).
+func (androidManager) RequestPermissions(keys ...string) {
+	for _, key := range keys {
+		Android.RequestPermission(key)
+	}
+}
+
+func permissionManifestName(key string) (string, bool) {
+	p, ok := AndroidPermissionLookup(key)
+	if !ok || len(p.Entries) == 0 {
+		return "", false
+	}
+	return p.Entries[0].Name, true
+}
+
+func androidParseOkError(s string) error {
+	var env struct {
+		Ok    bool   `json:"ok"`
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(s), &env); err != nil {
+		return fmt.Errorf("bridge response: %w", err)
+	}
+	if !env.Ok {
+		return errors.New(env.Error)
+	}
+	return nil
+}
+
+// This file maps the Android OS lifecycle and system signals (battery, network,
+// theme, screen lock, low memory) to typed appkit application events. The
+// Android system-event receivers in MainActivity deliver them through the JNI
+// export nativeEmitSystemEvent.
+
+// AppEventType names an application event on Android.
+type AppEventType string
+
+const (
+	EventActivityCreated      AppEventType = "android:ActivityCreated"
+	EventActivityStarted      AppEventType = "android:ActivityStarted"
+	EventActivityResumed      AppEventType = "android:ActivityResumed"
+	EventActivityPaused       AppEventType = "android:ActivityPaused"
+	EventActivityStopped      AppEventType = "android:ActivityStopped"
+	EventApplicationLowMemory AppEventType = "android:ApplicationLowMemory"
+
+	EventBatteryChanged AppEventType = "android:BatteryChanged"
+	EventNetworkChanged AppEventType = "android:NetworkChanged"
+	EventThemeChanged   AppEventType = "android:ThemeChanged"
+	EventScreenLocked   AppEventType = "android:ScreenLocked"
+	EventScreenUnlocked AppEventType = "android:ScreenUnlocked"
+)
+
+type appEventSub struct {
+	id uint64
+	cb func(data map[string]any)
+}
+
+var (
+	appEventMu   sync.RWMutex
+	appEventSubs = map[AppEventType][]appEventSub{}
+	appEventSeq  atomic.Uint64
+)
+
+// OnAppEvent subscribes to a typed Android application event. The returned
+// function unsubscribes.
+func OnAppEvent(t AppEventType, cb func(data map[string]any)) func() {
+	if cb == nil {
+		return func() {}
+	}
+	id := appEventSeq.Add(1)
+	appEventMu.Lock()
+	appEventSubs[t] = append(appEventSubs[t], appEventSub{id: id, cb: cb})
+	appEventMu.Unlock()
+	return func() {
+		appEventMu.Lock()
+		defer appEventMu.Unlock()
+		list := appEventSubs[t]
+		kept := list[:0]
+		for _, s := range list {
+			if s.id != id {
+				kept = append(kept, s)
+			}
+		}
+		appEventSubs[t] = kept
+	}
+}
+
+// emitAppEvent notifies Go subscribers and forwards the event to the page.
+func emitAppEvent(t AppEventType, jsonStr string) {
+	var data map[string]any
+	if jsonStr != "" {
+		_ = json.Unmarshal([]byte(jsonStr), &data)
+	}
+	appEventMu.RLock()
+	subs := append([]appEventSub(nil), appEventSubs[t]...)
+	appEventMu.RUnlock()
+	for _, s := range subs {
+		s.cb(data)
+	}
+	emitEventToJS(string(t), jsonStr)
+}
+
+// emitEventToJS dispatches a named event with an optional JSON payload to the
+// page through appkit's events bridge (and to Go subscribers of the event).
+func emitEventToJS(name, jsonStr string) {
+	v := androidFirstView()
+	if v == nil {
+		return
+	}
+	var data any
+	if jsonStr != "" {
+		_ = json.Unmarshal([]byte(jsonStr), &data)
+	}
+	_ = v.Emit(name, data)
+}
+
+// androidFirstView returns the single view shown on Android, or nil.
+func androidFirstView() *View {
+	rt := activeRuntime.Load()
+	if rt == nil {
+		return nil
+	}
+	rt.viewsMu.Lock()
+	defer rt.viewsMu.Unlock()
+	for v := range rt.views {
+		return v
+	}
+	return nil
+}
+
+// --- Android app services (appkit platform hooks) --------------------------
+
+// setAppIcon is a no-op on Android: the launcher icon is baked into the APK at
+// build time.
+func setAppIcon(_ []byte, _ string) error { return nil }
+
+// revealFile is not supported on Android.
+func revealFile(_ string) error { return ErrUnsupported }
+
+// newAutostartDriver is unsupported on Android (no login-autostart concept).
+func newAutostartDriver(_ appSetup) autostartDriver { return nil }
+
+// Android guarantees one process per application, so single-instance locking is
+// a no-op: the OS already owns uniqueness.
+func acquireInstanceLock(_ string, _ func([]string)) (*instanceGuard, error) {
+	return &instanceGuard{release: func() error { return nil }}, nil
+}
+
+func sendInstanceMessage(_ string, _ []string) error { return nil }
