@@ -747,3 +747,49 @@ func TestTemplateHasNoBakedLauncherIcons(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestGenerateIncludesSecurityHooks(t *testing.T) {
+	testAppkitHome(t)
+	root := t.TempDir()
+	cfg := Default()
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	proj, err := generate(cfg, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checks := map[string][]string{
+		filepath.Join("app", "src", "main", "java", "com", "malivvan", "appkit", "MainActivity.java"): {
+			"shouldOverrideUrlLoading",
+			"removeJavascriptInterface",
+			"setAllowFileAccessFromFileURLs",
+			"setAllowUniversalAccessFromFileURLs",
+		},
+		filepath.Join("app", "src", "main", "java", "com", "malivvan", "appkit", "AppkitPathHandler.java"): {
+			"Content-Security-Policy",
+			"bridge.getCSP()",
+		},
+		filepath.Join("app", "src", "main", "java", "com", "malivvan", "appkit", "AppkitBridge.java"): {
+			"getCSP",
+			"handleNavigation",
+			"isOriginAllowed",
+			"getWebViewVersion",
+		},
+		filepath.Join("app", "src", "main", "java", "com", "malivvan", "appkit", "AppkitJSBridge.java"): {
+			"isOriginAllowed",
+		},
+	}
+	for rel, wants := range checks {
+		data, err := os.ReadFile(filepath.Join(proj.Dir, rel))
+		if err != nil {
+			t.Fatalf("read %s: %v", rel, err)
+		}
+		src := string(data)
+		for _, want := range wants {
+			if !strings.Contains(src, want) {
+				t.Errorf("%s missing %q", rel, want)
+			}
+		}
+	}
+}
