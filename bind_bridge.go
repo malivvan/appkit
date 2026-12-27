@@ -11,8 +11,11 @@ import (
 	"sync"
 )
 
+const initBridgeFrameGuard = "if (window.top !== window.self) { return; }"
+
 const initBridgeHead = `(function() {
   'use strict';
+  if (window.top !== window.self) { return; }
   var _hex = '0123456789abcdef';
   var _idBytes = new Uint8Array(16);
   function generateId() {
@@ -103,8 +106,11 @@ const initBridgeTail = `)(message);
       for (var i = 0; i < parts.length - 1; i++) {
         var seg = parts[i];
         if (typeof holder[seg] !== 'object' || holder[seg] === null) {
-          holder[seg] = {};
-          _track(holder[seg]);
+          var ns = {};
+          Object.defineProperty(holder, seg, {
+            value: ns, configurable: true, enumerable: true, writable: true
+          });
+          _track(ns);
         }
         holder = holder[seg];
       }
@@ -142,7 +148,9 @@ const initBridgeTail = `)(message);
         return _settle(self._call(name, arguments, 0));
       };
       _track(fn);
-      at.holder[at.leaf] = fn;
+      Object.defineProperty(at.holder, at.leaf, {
+        value: fn, configurable: true, enumerable: true, writable: true
+      });
       return fn;
     }
     Webview_.prototype.onBind = function(name) {
@@ -226,7 +234,9 @@ const initBridgeTail = `)(message);
   // value.
       var at = _holderAt(name);
       var parsed = JSON.parse(value);
-      at.holder[at.leaf] = parsed;
+      Object.defineProperty(at.holder, at.leaf, {
+        value: parsed, configurable: true, enumerable: true, writable: true
+      });
       _trackTree(parsed);
     };
     Webview_.prototype.freezeBinds = function() {
@@ -270,8 +280,10 @@ func buildInitScript(postFn string) string {
 func buildInitScriptFor(postFn, session string) string {
 	head := initBridgeHead
 	if session != "" {
-		head = strings.Replace(head, "'use strict';",
-			"'use strict';\n  window.__appkit_session__ = "+jsonQuote(session)+";", 1)
+		// Embed the session token only in the top-level document: the guard
+		// runs first, so a cross-origin subframe never receives it.
+		head = strings.Replace(head, initBridgeFrameGuard,
+			initBridgeFrameGuard+"\n  window.__appkit_session__ = "+jsonQuote(session)+";", 1)
 	}
 	return head + postFn + initBridgeTail + ";"
 }

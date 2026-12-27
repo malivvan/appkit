@@ -124,8 +124,11 @@ public class MainActivity extends AppCompatActivity {
         String runtimeScript = bridge.getRuntimeScript();
         if (runtimeScript != null) {
             if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                // Only inject the runtime script (which carries the session
+                // token) into the app's own origin, never into cross-origin
+                // subframes embedded in the page.
                 WebViewCompat.addDocumentStartJavaScript(webView, runtimeScript,
-                        java.util.Collections.singleton("*"));
+                        java.util.Collections.singleton(ASSET_SCHEME + "://" + ASSET_HOST));
             } else {
                 fallbackRuntimeScript = runtimeScript;
             }

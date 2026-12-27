@@ -671,3 +671,71 @@ func TestScopeEventsIdentifierValidation(t *testing.T) {
 		t.Fatal("unreachable")
 	}
 }
+
+func TestGrantAllowsURLDefaultPort(t *testing.T) {
+	g := PermissionGrant{
+		Identifier: "http.get",
+		Allow:      []ScopeGlob{"https://api.example.com/**"},
+		Deny:       []ScopeGlob{"https://api.example.com:443/admin/**"},
+	}
+	if grantAllowsURL(g, "https://api.example.com/admin/keys") {
+		t.Fatal("explicit :443 deny must match the port-less URL")
+	}
+	if !grantAllowsURL(g, "https://api.example.com:443/public") {
+		t.Fatal("explicit :443 allow should match")
+	}
+	if grantAllowsURL(g, "https://api.example.com:8443/admin/keys") {
+		t.Fatal("non-default port must not match a default-port pattern")
+	}
+}
+
+func TestGrantAllowsPathSymlinkEscape(t *testing.T) {
+	base := t.TempDir()
+	allowed := filepath.Join(base, "docs")
+	outside := filepath.Join(base, "secret")
+	if err := os.MkdirAll(allowed, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outside, "passwd"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(allowed, "link")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+	g := PermissionGrant{Identifier: "fs.read", Allow: []ScopeGlob{ScopeGlob(filepath.ToSlash(allowed) + "/**")}}
+	if grantAllowsPath(g, filepath.Join(link, "passwd"), "") {
+		t.Fatal("symlink escape from an allowed directory must be denied")
+	}
+	if !grantAllowsPath(g, filepath.Join(allowed, "file.txt"), "") {
+		t.Fatal("normal path under the allowed directory must pass")
+	}
+}
+
+type zzTypedNilError struct{}
+
+func (*zzTypedNilError) Error() string { return "boom" }
+
+func TestWrapBindingTypedNilError(t *testing.T) {
+	b, err := newBinding(func() *zzTypedNilError { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, rerr := b.fn("id", json.RawMessage(`[]`)); rerr != nil {
+		t.Fatalf("typed-nil single error return became %v", rerr)
+	}
+	b2, err := newBinding(func() (int, *zzTypedNilError) { return 7, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, rerr := b2.fn("id", json.RawMessage(`[]`))
+	if rerr != nil {
+		t.Fatalf("typed-nil value+error return became %v", rerr)
+	}
+	if res != 7 {
+		t.Fatalf("value = %v, want 7", res)
+	}
+}

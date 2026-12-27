@@ -7,6 +7,27 @@
 > exact location (`file:line` where relevant), the evidence, the impact, and a
 > concrete fix. Read it top-to-bottom; the "closure plan" sections at the end
 > turn the findings and the product-readiness gaps into an ordered work list.
+
+## Implementation progress
+
+> Updated as the plan is executed. ✅ = done, 🔄 = in progress, ⬜ = pending.
+
+| Step | Status | Notes |
+|------|--------|-------|
+| S1 iframe confinement (Android/Windows) | ✅ | Top-frame guard in `initBridgeHead` precedes the session token; Android `addDocumentStartJavaScript` restricted to the app origin; tests added. |
+| S2 binding-name hardening | ✅ | Extended `reservedWindowNames` (`__proto__`, `constructor`, `prototype`, `window`, `globalThis`, `toString`, …); JS installs via `Object.defineProperty`; tests added. |
+| S3 single-instance hardening | ✅ | Bounded read + connection cap + `SO_PEERCRED`/`LOCAL_PEERCRED` UID check + per-user 0700 fallback dir + socket `0600`. |
+| S4 session token fail-closed | ✅ | `randomSessionToken` returns an error instead of a timestamp fallback. |
+| S5 128-bit fingerprint | ✅ | `instanceFingerprint` uses `sha256[:16]`. |
+| S6 scope symlink/port | ✅ | `resolveScopePath` resolves symlinks on the existing prefix; `normalizedPort` collapses default ports; tests added. |
+| C1 typed-nil error | ✅ | `isNilErrorValue` in `wrapBinding`; test added. |
+| C2 queue backpressure | ✅ | `workQueue.do` caps at 4096 and rejects excess calls with an error reply. |
+| Chat-app closures | ⬜ | See Part C. |
+| MCP-gateway closures | ⬜ | See Part D. |
+
+**How to execute the remaining steps:** work top-to-bottom through the
+"Appendix — how to act on this (ordered)" list. Each batch below was landed as
+its own commit; the test/verification used is noted in each commit message.
 >
 > **Scope reviewed:** the whole repository — the `appkit` core (app/bind/view/
 > lib files), the JS bridge, the security model, the `cmd/` packer module, the

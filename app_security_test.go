@@ -267,6 +267,25 @@ func TestCSPMetaScriptAndInitScriptSession(t *testing.T) {
 	}
 }
 
+func TestInitScriptFrameGuardPrecedesSession(t *testing.T) {
+	init := buildInitScriptFor("function(m){}", "deadbeef")
+	guard := strings.Index(init, initBridgeFrameGuard)
+	sess := strings.Index(init, "window.__appkit_session__ = ")
+	if guard < 0 {
+		t.Fatal("init script must carry the top-frame guard")
+	}
+	if sess < 0 {
+		t.Fatal("init script must carry the session token")
+	}
+	if guard > sess {
+		t.Fatalf("top-frame guard (at %d) must run before the session token (at %d)", guard, sess)
+	}
+	// The bridge itself is only installed after the guard returns.
+	if inst := strings.Index(init, "window.__webview__ = new Webview()"); inst >= 0 && inst < guard {
+		t.Fatal("bridge installed before the frame guard")
+	}
+}
+
 func TestSessionTokenRoundTrip(t *testing.T) {
 	vs, err := resolveViewSecurity(testSetup(Security{Strict: true}), &View{}, 1)
 	if err != nil {

@@ -30,7 +30,7 @@ func (l *instanceGuard) Release() error {
 
 func instanceFingerprint(id string) string {
 	sum := sha256.Sum256([]byte(id))
-	return hex.EncodeToString(sum[:8])
+	return hex.EncodeToString(sum[:16])
 }
 
 func acquireGuard(id string, onMessage func([]string)) (*instanceGuard, error) {

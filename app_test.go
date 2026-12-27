@@ -1046,6 +1046,8 @@ func TestValidateTopLevelRejectsReservedAndDenylisted(t *testing.T) {
 		"__appkitWindowDrag",
 		"events",
 		"close.thing", "name.x",
+		"__proto__", "__proto__.polluted", "constructor", "prototype",
+		"window", "globalThis", "undefined", "toString", "valueOf", "hasOwnProperty",
 	}
 	for _, name := range bad {
 		if err := checkBindTarget(name, "events"); err == nil {

@@ -258,18 +258,16 @@ func wrapBinding(f any) (func(id string, params json.RawMessage) (any, error), e
 			return nil, nil //nolint:nilnil // a nil value with a nil error is the "no result" contract the bridge marshals.
 		case 1:
 			if returnsError {
-				v := res[0].Interface()
-				if v != nil {
-					return nil, v.(error)
+				if isNilErrorValue(res[0]) {
+					return nil, nil //nolint:nilnil // an error-only function returning nil means "no error".
 				}
-				return nil, nil //nolint:nilnil // an error-only function returning nil means "no error".
+				return nil, res[0].Interface().(error)
 			}
 			return res[0].Interface(), nil
 		case 2:
 			var err error
-			v := res[1].Interface()
-			if v != nil {
-				err = v.(error)
+			if !isNilErrorValue(res[1]) {
+				err = res[1].Interface().(error)
 			}
 			return res[0].Interface(), err
 		default:
@@ -278,6 +276,21 @@ func wrapBinding(f any) (func(id string, params json.RawMessage) (any, error), e
 	}
 
 	return fn, nil
+}
+
+// isNilErrorValue reports whether a reflected error return is nil, including a
+// typed-nil pointer/interface stored in an error slot — which a plain
+// Interface() != nil check would miss and turn into a spurious non-nil error.
+func isNilErrorValue(v reflect.Value) bool {
+	if !v.IsValid() {
+		return true
+	}
+	switch v.Kind() {
+	case reflect.Interface, reflect.Pointer, reflect.Func, reflect.Slice, reflect.Map, reflect.Chan:
+		return v.IsNil()
+	default:
+		return v.IsZero()
+	}
 }
 
 type stagedBind struct {
@@ -341,14 +354,23 @@ type workQueue struct {
 	worker bool
 }
 
-func (q *workQueue) do(fn func()) {
+// maxQueuedCalls bounds the pending page->Go queue so a flood cannot grow
+// memory without bound; calls past the cap are rejected instead of queued.
+const maxQueuedCalls = 4096
+
+func (q *workQueue) do(fn func()) bool {
 	q.mu.Lock()
+	if len(q.tasks) >= maxQueuedCalls {
+		q.mu.Unlock()
+		return false
+	}
 	q.tasks = append(q.tasks, fn)
 	if !q.worker {
 		q.worker = true
 		go q.drain()
 	}
 	q.mu.Unlock()
+	return true
 }
 
 func (q *workQueue) drain() {
@@ -516,6 +538,29 @@ var reservedWindowNames = map[string]bool{
 	"postMessage": true, "addEventListener": true, "removeEventListener": true,
 	"requestAnimationFrame": true, "setTimeout": true, "setInterval": true,
 	"clearTimeout": true, "clearInterval": true, "getComputedStyle": true, "matchMedia": true,
+	// Prototype-pollution and global-shadowing hazards: a leaf in this set could
+	// otherwise mutate window's prototype (__proto__), clobber a built-in the
+	// page or a library relies on, or shadow the global object itself.
+	"__proto__": true, "constructor": true, "prototype": true, "window": true,
+	"globalThis": true, "undefined": true, "NaN": true, "Infinity": true, "eval": true,
+	"Function": true, "Object": true, "Array": true, "JSON": true, "Math": true,
+	"Date": true, "RegExp": true, "Promise": true, "Symbol": true, "Reflect": true,
+	"Proxy": true, "WebAssembly": true, "WebSocket": true, "URL": true,
+	"URLSearchParams": true, "TextEncoder": true, "TextDecoder": true, "atob": true,
+	"btoa": true, "performance": true, "console": true, "structuredClone": true,
+	"queueMicrotask": true, "Intl": true, "Map": true, "Set": true, "WeakMap": true,
+	"WeakSet": true, "BigInt": true, "Event": true, "EventTarget": true, "Blob": true,
+	"File": true, "FileReader": true, "FormData": true, "Headers": true, "Request": true,
+	"Response": true, "AbortController": true, "DOMException": true, "Image": true,
+	"Audio": true, "Worker": true, "BroadcastChannel": true, "innerWidth": true,
+	"innerHeight": true, "outerWidth": true, "outerHeight": true, "scrollX": true,
+	"scrollY": true, "scrollTo": true, "scrollBy": true, "isSecureContext": true,
+	"crossOriginIsolated": true, "visualViewport": true, "frameElement": true,
+	// Object.prototype methods are inherited by window; shadowing them can
+	// break libraries that call them on any object.
+	"toString": true, "toLocaleString": true, "valueOf": true, "hasOwnProperty": true,
+	"isPrototypeOf": true, "propertyIsEnumerable": true, "__defineGetter__": true,
+	"__defineSetter__": true, "__lookupGetter__": true, "__lookupSetter__": true,
 }
 
 func eventsGlobalNameFor(w bindSink) string {
@@ -690,19 +735,22 @@ func grantAllowsURL(g PermissionGrant, value string) bool {
 }
 
 func grantAllowsPath(g PermissionGrant, value, appName string) bool {
-	abs, err := filepath.Abs(value)
+	target, err := resolveScopePath(value)
 	if err != nil {
 		return false
 	}
-	target := filepath.ToSlash(filepath.Clean(abs))
+	target = filepath.ToSlash(target)
 	vars := scopeVars(appName)
 	matches := func(pat ScopeGlob) bool {
 		expanded, ok := expandScopeVars(string(pat), vars)
 		if !ok {
 			return false
 		}
-		glob := filepath.ToSlash(filepath.Clean(expanded))
-		return matchPathGlob(glob, target)
+		glob, err := resolveScopePath(expanded)
+		if err != nil {
+			return false
+		}
+		return matchPathGlob(filepath.ToSlash(glob), target)
 	}
 	for _, pat := range g.Deny {
 		if matches(pat) {
@@ -818,15 +866,7 @@ func matchURLPattern(pattern string, u *url.URL) bool {
 	if !matchHostGlob(strings.ToLower(pu.Hostname()), strings.ToLower(u.Hostname())) {
 		return false
 	}
-	pPort := pu.Port()
-	cPort := u.Port()
-	if pPort == "" {
-		defaultPort := (strings.EqualFold(u.Scheme, "http") && cPort == "80") ||
-			(strings.EqualFold(u.Scheme, "https") && cPort == "443")
-		if cPort != "" && !defaultPort {
-			return false
-		}
-	} else if pPort != cPort {
+	if normalizedPort(pu.Scheme, pu.Port()) != normalizedPort(u.Scheme, u.Port()) {
 		return false
 	}
 	pPath := pu.Path
@@ -838,6 +878,53 @@ func matchURLPattern(pattern string, u *url.URL) bool {
 		cPath = "/"
 	}
 	return matchPathGlob(pPath, cPath)
+}
+
+// normalizedPort collapses an explicit default port (80 for http, 443 for
+// https) to the empty string so a pattern with or without the default port
+// compares equal to a URL with or without it.
+func normalizedPort(scheme, port string) string {
+	if (strings.EqualFold(scheme, "http") && port == "80") ||
+		(strings.EqualFold(scheme, "https") && port == "443") {
+		return ""
+	}
+	return port
+}
+
+// resolveScopePath resolves symlinks on the longest existing prefix of p and
+// preserves any non-existent or glob suffix. Comparing a path and its scope
+// glob in the same canonical space stops a symlink inside an allowed directory
+// from escaping the scope.
+func resolveScopePath(p string) (string, error) {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return "", err
+	}
+	clean := filepath.Clean(abs)
+	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
+		return resolved, nil
+	}
+	dir := clean
+	var suffix []string
+	for {
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			out := dir
+			for i := len(suffix) - 1; i >= 0; i-- {
+				out = filepath.Join(out, suffix[i])
+			}
+			return out, nil
+		}
+		suffix = append(suffix, filepath.Base(dir))
+		dir = parent
+		if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+			out := resolved
+			for i := len(suffix) - 1; i >= 0; i-- {
+				out = filepath.Join(out, suffix[i])
+			}
+			return out, nil
+		}
+	}
 }
 
 func matchHostGlob(pattern, host string) bool {

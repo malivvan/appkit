@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
-	"time"
 )
 
 // Security configures appkit's optional hardening surface: a production
@@ -105,6 +104,10 @@ func resolveViewSecurity(cfg *appSetup, view *View, index uint64) (*viewSecurity
 	if label == "" {
 		label = "view-" + strconv.FormatUint(index, 10)
 	}
+	token, err := randomSessionToken()
+	if err != nil {
+		return nil, fmt.Errorf("appkit: security: session token: %w", err)
+	}
 	vs := &viewSecurity{
 		label:          label,
 		strict:         sec.Strict,
@@ -112,7 +115,7 @@ func resolveViewSecurity(cfg *appSetup, view *View, index uint64) (*viewSecurity
 		appName:        cfg.Name,
 		allowedOrigins: make(map[string]bool, len(sec.AllowedOrigins)),
 		grants:         make(map[string][]PermissionGrant),
-		session:        randomSessionToken(),
+		session:        token,
 	}
 	vs.bridgeOn.Store(true)
 	if cfg.Debug && sec.DevCSP != "" {
@@ -439,12 +442,14 @@ func validatePermissionGrant(g PermissionGrant) error {
 	return nil
 }
 
-func randomSessionToken() string {
+func randomSessionToken() (string, error) {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
-		return strconv.FormatInt(time.Now().UnixNano(), 16)
+		// Fail closed: a predictable fallback token would weaken the bridge's
+		// per-view session check.
+		return "", fmt.Errorf("crypto/rand: %w", err)
 	}
-	return hex.EncodeToString(b[:])
+	return hex.EncodeToString(b[:]), nil
 }
 
 // --- engine/WebView version floor -------------------------------------------

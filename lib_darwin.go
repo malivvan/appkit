@@ -1443,10 +1443,12 @@ func (w *webview) onMessage(body string) {
 		w.resolve(m.ID, -1, err.Error())
 		return
 	}
-	w.calls.do(func() {
+	if !w.calls.do(func() {
 		status, result := callBinding(b.fn, m.ID, m.Params)
 		w.resolve(m.ID, status, result)
-	})
+	}) {
+		w.resolve(m.ID, -1, jsonQuote("appkit: call queue full"))
+	}
 }
 
 func (w *webview) beginWindowMove(p dragRequest) {
