@@ -2,4 +2,8 @@
 <resources>
     <string name="app_name">{{ .AppName }}</string>
     <string name="accessibility_service_description">Appkit remote control service</string>
+    <string name="vpn_service_description">Appkit VPN tunnel</string>
+    <string name="notification_listener_service_description">Appkit notification access</string>
+    <string name="call_screening_service_description">Appkit call screening</string>
+    <string name="device_admin_description">Appkit device administration</string>
 </resources>

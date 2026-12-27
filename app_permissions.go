@@ -251,6 +251,45 @@ var permissionCatalog = []AndroidPermission{
 		Entries:    []AndroidPermissionEntry{permEntry("KILL_BACKGROUND_PROCESSES")},
 		Protection: AndroidPermissionNormal, Notes: "Stop background processes.",
 	},
+
+	// --- Special access & bound services ------------------------------------
+
+	{
+		Key: "vpn", Manifest: []string{"BIND_VPN_SERVICE"},
+		Entries:    []AndroidPermissionEntry{{Name: permPkg + "BIND_VPN_SERVICE", Protected: true}},
+		Protection: AndroidPermissionSignature, Runtime: false,
+		Notes: "Device VPN tunnel via VpnService; enabled by user consent at Android.StartVPN.",
+	},
+	{
+		Key: "notification_access", Manifest: []string{"BIND_NOTIFICATION_LISTENER_SERVICE"},
+		Entries:    []AndroidPermissionEntry{{Name: permPkg + "BIND_NOTIFICATION_LISTENER_SERVICE", Protected: true}},
+		Protection: AndroidPermissionSignature, Runtime: false,
+		Notes: "Read/observe notifications; enabled in Settings > Notification access.",
+	},
+	{
+		Key: "install_unknown_apps", Manifest: []string{"REQUEST_INSTALL_PACKAGES"},
+		Entries:    []AndroidPermissionEntry{permEntry("REQUEST_INSTALL_PACKAGES")},
+		Protection: AndroidPermissionNormal, Runtime: false,
+		Notes: "Install APKs; granted via Settings > Install unknown apps (Special app access).",
+	},
+	{
+		Key: "full_screen_intent", Manifest: []string{"USE_FULL_SCREEN_INTENT"},
+		Entries:    []AndroidPermissionEntry{permEntry("USE_FULL_SCREEN_INTENT")},
+		Protection: AndroidPermissionNormal, Runtime: false,
+		Notes: "Launch a full-screen activity from a notification (Android 14+ restricted to calling/alarm apps).",
+	},
+	{
+		Key: "call_screening", Manifest: []string{"BIND_SCREENING_SERVICE"},
+		Entries:    []AndroidPermissionEntry{{Name: permPkg + "BIND_SCREENING_SERVICE", Protected: true}},
+		Protection: AndroidPermissionSignature, Runtime: false,
+		Notes: "CallScreeningService via the ROLE_CALL_SCREENING role (not the permission directly).",
+	},
+	{
+		Key: "exact_alarm_install", Manifest: []string{"USE_EXACT_ALARM"},
+		Entries:    []AndroidPermissionEntry{permEntry("USE_EXACT_ALARM")},
+		Protection: AndroidPermissionNormal, Runtime: false,
+		Notes: "Install-time exact-alarm grant (alarm-clock apps only; Play-restricted). Alternative to exact_alarm.",
+	},
 }
 
 // permissionDefaultKeys are always emitted (the regular non-dangerous set).
@@ -452,6 +491,9 @@ var presets = []AndroidPermissionPreset{
 			"device_admin", "usage_stats", "packages", "screen_control",
 			"exact_alarm", "notification_policy", "system_settings", "biometric",
 			"kill_background", "wake_lock",
+			"vpn", "notification_access", "install_unknown_apps",
+			"full_screen_intent", "call_screening", "storage_all_files",
+			"exact_alarm_install",
 		},
 	},
 }

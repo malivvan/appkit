@@ -16,6 +16,24 @@
 
 ---
 
+## Progress
+
+- [x] **Phase 0 — Groundwork**: permission keys, manifest placeholders/conditionals,
+      strings, `AppkitServiceEvents` + JNI export, `AppEventType` constants,
+      presets, tests.
+- [ ] **Phase 1 — Runtime-granted capabilities**: usage stats, all files, install
+      unknown apps, system settings, DND, exact alarms, accessibility request,
+      battery MCP.
+- [ ] **Phase 2 — Bound services**: notification listener, device admin,
+      background location service.
+- [ ] **Phase 3 — Complex services**: VPN (fd handoff + consent), call screening
+      (role + handler), full-screen intent.
+- [ ] **Phase 4 — FCM finishing**: topics + docs + optional `fcm/` server module.
+- [ ] **Cross-cutting**: MCP tool catalog, README docs, `cmd_perm` hints.
+- [ ] **Final review**: compare against plan, fix gaps, run full verification, final commit.
+
+---
+
 ## 1. How the Android subsystem works (read first)
 
 The Android backend is **three layers**, all rendered/generated at build time:

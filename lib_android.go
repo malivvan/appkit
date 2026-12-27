@@ -921,3 +921,20 @@ func Java_com_malivvan_appkit_AppkitAccessibilityService_nativeAccessibilityStat
 	}
 	emitAppEvent(EventAccessibilityState, payload)
 }
+
+//export Java_com_malivvan_appkit_AppkitServiceEvents_nativeServiceEvent
+func Java_com_malivvan_appkit_AppkitServiceEvents_nativeServiceEvent(env *C.JNIEnv, obj C.jobject, jname C.jstring, jjson C.jstring) {
+	cName := C.jstringToC(env, jname)
+	name := ""
+	if cName != nil {
+		name = C.GoString(cName)
+		C.releaseJString(env, jname, cName)
+	}
+	cJSON := C.jstringToC(env, jjson)
+	jsonStr := ""
+	if cJSON != nil {
+		jsonStr = C.GoString(cJSON)
+		C.releaseJString(env, jjson, cJSON)
+	}
+	emitAppEvent(AppEventType(name), jsonStr)
+}

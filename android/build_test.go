@@ -655,7 +655,16 @@ func TestManifestConditionalSensitiveComponents(t *testing.T) {
 		"AppkitAccessibilityService",
 		"AppkitForegroundService",
 		"AppkitBootReceiver",
+		"AppkitVpnService",
+		"AppkitNotificationListenerService",
+		"AppkitDeviceAdminReceiver",
+		"AppkitCallScreeningService",
+		"AppkitLocationService",
 		"BIND_ACCESSIBILITY_SERVICE\"",
+		"BIND_VPN_SERVICE\"",
+		"BIND_NOTIFICATION_LISTENER_SERVICE\"",
+		"BIND_DEVICE_ADMIN\"",
+		"BIND_SCREENING_SERVICE\"",
 		"FOREGROUND_SERVICE",
 		"RECEIVE_BOOT_COMPLETED",
 	} {
@@ -688,6 +697,21 @@ func TestManifestConditionalSensitiveComponents(t *testing.T) {
 	fgs := manifestFor(t, []string{"foreground_service"})
 	if !strings.Contains(fgs, "AppkitForegroundService") || !strings.Contains(fgs, `android:name="android.permission.FOREGROUND_SERVICE"`) {
 		t.Error("foreground_service permission should declare the service and permissions")
+	}
+	for _, tc := range []struct {
+		key       string
+		component string
+	}{
+		{"vpn", "AppkitVpnService"},
+		{"notification_access", "AppkitNotificationListenerService"},
+		{"device_admin", "AppkitDeviceAdminReceiver"},
+		{"call_screening", "AppkitCallScreeningService"},
+		{"background_location", "AppkitLocationService"},
+	} {
+		ms := manifestFor(t, []string{tc.key})
+		if !strings.Contains(ms, tc.component) {
+			t.Errorf("%s permission should declare %s:\n%s", tc.key, tc.component, ms)
+		}
 	}
 	bio := manifestFor(t, []string{"biometric"})
 	if strings.Contains(bio, `tools:node="remove"`) {

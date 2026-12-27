@@ -56,6 +56,55 @@ const pushServiceDecl = `        <!-- Firebase Cloud Messaging service (enabled 
             </intent-filter>
         </service>`
 
+const vpnServiceDecl = `        <!-- VPN tunnel (enabled by the vpn permission key). -->
+        <service
+            android:name=".AppkitVpnService"
+            android:exported="false"
+            android:permission="android.permission.BIND_VPN_SERVICE">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+        </service>`
+
+const notificationListenerServiceDecl = `        <!-- Notification access (enabled by the notification_access permission key). -->
+        <service
+            android:name=".AppkitNotificationListenerService"
+            android:exported="false"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>`
+
+const deviceAdminReceiverDecl = `        <!-- Device administration (enabled by the device_admin permission key). -->
+        <receiver
+            android:name=".AppkitDeviceAdminReceiver"
+            android:exported="true"
+            android:permission="android.permission.BIND_DEVICE_ADMIN">
+            <meta-data
+                android:name="android.app.device_admin"
+                android:resource="@xml/device_admin" />
+            <intent-filter>
+                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+            </intent-filter>
+        </receiver>`
+
+const callScreeningServiceDecl = `        <!-- Call screening (enabled by the call_screening permission key). -->
+        <service
+            android:name=".AppkitCallScreeningService"
+            android:exported="true"
+            android:permission="android.permission.BIND_SCREENING_SERVICE">
+            <intent-filter>
+                <action android:name="android.telecom.CallScreeningService" />
+            </intent-filter>
+        </service>`
+
+const locationServiceDecl = `        <!-- Background location streaming (enabled by the background_location permission key). -->
+        <service
+            android:name=".AppkitLocationService"
+            android:exported="false"
+            android:foregroundServiceType="location" />`
+
 // biometricPermissionRemoval strips the manifests permissions contributed by
 // the androidx.biometric dependency unless the app opts into "biometric".
 const biometricPermissionRemoval = `    <!-- androidx.biometric contributes these permissions; strip them unless requested. -->
@@ -67,11 +116,16 @@ const biometricPermissionRemoval = `    <!-- androidx.biometric contributes thes
 // (appkit init + appkit build) declares no sensitive components.
 func manifestConditionals(cfg *Config) map[string]string {
 	out := map[string]string{
-		"{{PERMISSION_REMOVALS}}":   "",
-		"{{FOREGROUND_SERVICE}}":    "",
-		"{{BOOT_RECEIVER}}":         "",
-		"{{ACCESSIBILITY_SERVICE}}": "",
-		"{{PUSH_SERVICE}}":          "",
+		"{{PERMISSION_REMOVALS}}":           "",
+		"{{FOREGROUND_SERVICE}}":            "",
+		"{{BOOT_RECEIVER}}":                 "",
+		"{{ACCESSIBILITY_SERVICE}}":         "",
+		"{{PUSH_SERVICE}}":                  "",
+		"{{VPN_SERVICE}}":                   "",
+		"{{NOTIFICATION_LISTENER_SERVICE}}": "",
+		"{{DEVICE_ADMIN_RECEIVER}}":         "",
+		"{{CALL_SCREENING_SERVICE}}":        "",
+		"{{LOCATION_SERVICE}}":              "",
 	}
 	if !permissionKeyEnabled(cfg, "biometric") {
 		out["{{PERMISSION_REMOVALS}}"] = biometricPermissionRemoval
@@ -87,6 +141,21 @@ func manifestConditionals(cfg *Config) map[string]string {
 	}
 	if cfg.Push.FCM {
 		out["{{PUSH_SERVICE}}"] = pushServiceDecl
+	}
+	if permissionKeyEnabled(cfg, "vpn") {
+		out["{{VPN_SERVICE}}"] = vpnServiceDecl
+	}
+	if permissionKeyEnabled(cfg, "notification_access") {
+		out["{{NOTIFICATION_LISTENER_SERVICE}}"] = notificationListenerServiceDecl
+	}
+	if permissionKeyEnabled(cfg, "device_admin") {
+		out["{{DEVICE_ADMIN_RECEIVER}}"] = deviceAdminReceiverDecl
+	}
+	if permissionKeyEnabled(cfg, "call_screening") {
+		out["{{CALL_SCREENING_SERVICE}}"] = callScreeningServiceDecl
+	}
+	if permissionKeyEnabled(cfg, "background_location") {
+		out["{{LOCATION_SERVICE}}"] = locationServiceDecl
 	}
 	return out
 }

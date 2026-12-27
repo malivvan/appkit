@@ -18,6 +18,37 @@ func TestPermissionCatalogHasAllRequiredKeys(t *testing.T) {
 	}
 }
 
+func TestPermissionCatalogHasSpecialCapabilityKeys(t *testing.T) {
+	want := []string{
+		"vpn", "accessibility", "notification_access", "usage_stats",
+		"storage_all_files", "install_unknown_apps", "system_settings",
+		"notification_policy", "exact_alarm", "battery_optimization",
+		"full_screen_intent", "device_admin", "call_screening",
+		"background_location", "exact_alarm_install",
+	}
+	for _, k := range want {
+		if _, ok := AndroidPermissionLookup(k); !ok {
+			t.Errorf("missing capability permission key %q", k)
+		}
+	}
+}
+
+func TestPermissionUseXMLSpecialKeys(t *testing.T) {
+	xml, err := AndroidPermissionUseXML([]string{"vpn", "install_unknown_apps", "full_screen_intent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{
+		`<uses-permission android:name="android.permission.BIND_VPN_SERVICE" tools:ignore="ProtectedPermissions" />`,
+		`<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />`,
+		`<uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />`,
+	} {
+		if !strings.Contains(xml, line) {
+			t.Errorf("manifest missing line:\n%s\ngot:\n%s", line, xml)
+		}
+	}
+}
+
 func TestPermissionRegularSetIsDefault(t *testing.T) {
 	got := AndroidPermissionDefaultKeys()
 	want := map[string]bool{"internet": true, "network_state": true, "wifi_state": true, "vibrate": true, "wake_lock": true}
@@ -104,6 +135,9 @@ func TestPermissionRemoteControlAndKeepAlivePresets(t *testing.T) {
 		"location", "background_location", "camera", "microphone", "storage",
 		"sensors", "foreground_service", "boot", "battery_optimization",
 		"wake_lock", "overlay", "device_admin", "notifications",
+		"vpn", "notification_access", "install_unknown_apps",
+		"full_screen_intent", "call_screening", "storage_all_files",
+		"exact_alarm_install",
 	} {
 		if !AndroidPermissionHas(rc, must) {
 			t.Errorf("remote_control preset missing %q", must)

@@ -389,6 +389,15 @@ const (
 
 	EventAccessibilityEvent AppEventType = "android:accessibilityEvent"
 	EventAccessibilityState AppEventType = "android:accessibilityState"
+
+	EventVPNState            AppEventType = "android:vpnState"
+	EventNotificationPosted  AppEventType = "android:notificationPosted"
+	EventNotificationRemoved AppEventType = "android:notificationRemoved"
+	EventListenerConnected   AppEventType = "android:notificationListenerConnected"
+	EventDeviceAdminEnabled  AppEventType = "android:deviceAdminEnabled"
+	EventDeviceAdminDisabled AppEventType = "android:deviceAdminDisabled"
+	EventDeviceAdminPassword AppEventType = "android:deviceAdminPasswordChanged"
+	EventCallScreening       AppEventType = "android:callScreening"
 )
 
 type appEventSub struct {
