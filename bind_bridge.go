@@ -11,14 +11,17 @@ import (
 
 const initBridgeHead = `(function() {
   'use strict';
+  var _hex = '0123456789abcdef';
+  var _idBytes = new Uint8Array(16);
   function generateId() {
     var crypto = window.crypto || window.msCrypto;
-    var bytes = new Uint8Array(16);
-    crypto.getRandomValues(bytes);
-    return Array.prototype.slice.call(bytes).map(function(n) {
-      var s = n.toString(16);
-      return ((s.length % 2) == 1 ? '0' : '') + s;
-    }).join('');
+    crypto.getRandomValues(_idBytes);
+    var out = '';
+    for (var i = 0; i < 16; i++) {
+      var n = _idBytes[i];
+      out += _hex.charAt(n >> 4) + _hex.charAt(n & 15);
+    }
+    return out;
   }
   var Webview = (function() {
     var _promises = {};
@@ -52,9 +55,13 @@ const initBridgeHead = `(function() {
 
 const initBridgeTail = `)(message);
     };
-    Webview_.prototype.call = function(method) {
+    // _call sends one bridge call. args is any array-like (an arguments
+    // object or array) and offset skips leading entries, so bound wrappers
+    // hand over their run-time arguments without building an intermediate
+    // array per call.
+    Webview_.prototype._call = function(method, args, offset) {
       var id = generateId();
-      var params = Array.prototype.slice.call(arguments, 1);
+      var params = Array.prototype.slice.call(args, offset);
       var promise = new Promise(function(resolve, reject) {
         _promises[id] = { resolve: resolve, reject: reject };
       });
@@ -64,6 +71,9 @@ const initBridgeTail = `)(message);
         params: params
       }));
       return promise;
+    };
+    Webview_.prototype.call = function(method) {
+      return this._call(method, arguments, 1);
     };
     Webview_.prototype.onReply = function(id, status, result) {
       var promise = _promises[id];
@@ -132,8 +142,7 @@ const initBridgeTail = `)(message);
     function _bindFunction(self, name) {
       var at = _holderAt(name);
       var fn = function() {
-        var params = [name].concat(Array.prototype.slice.call(arguments));
-        return _settle(Webview_.prototype.call.apply(self, params));
+        return _settle(self._call(name, arguments, 0));
       };
       _track(fn);
       at.holder[at.leaf] = fn;
@@ -152,7 +161,7 @@ const initBridgeTail = `)(message);
       var self = this;
       var fn = _bindFunction(this, name);
       fn.then = function(onFulfilled, onRejected) {
-        return Webview_.prototype.call.call(self, name).then(onFulfilled, onRejected);
+        return self._call(name, [], 0).then(onFulfilled, onRejected);
       };
     };
     Webview_.prototype.onBindFn = function(name) {
@@ -174,8 +183,7 @@ const initBridgeTail = `)(message);
       var at = _holderAt(name);
       var self = this;
       var fn = function() {
-        var params = [name].concat(Array.prototype.slice.call(arguments));
-        return _settle(Webview_.prototype.call.apply(self, params));
+        return _settle(self._call(name, arguments, 0));
       };
       _track(fn);
       Object.defineProperty(at.holder, at.leaf, {
@@ -183,7 +191,7 @@ const initBridgeTail = `)(message);
         enumerable: true,
         get: function() { return fn; },
         set: function(value) {
-          return _settle(Webview_.prototype.call.call(self, name, value));
+          return _settle(self._call(name, arguments, 0));
         }
       });
     };
@@ -198,18 +206,17 @@ const initBridgeTail = `)(message);
   // undefined). The getter and setter dispatch through their own registry
   // keys, so the page sees a plain value that stays wired to the Go side.
       var at = _holderAt(name);
+      var self = this;
       var descriptor = { configurable: true, enumerable: true };
       if (getKey !== '') {
-        descriptor.get = (function() {
-          var params = [getKey].concat(Array.prototype.slice.call(arguments));
-          return _settle(Webview_.prototype.call.apply(this, params));
-        }).bind(this);
+        descriptor.get = function() {
+          return _settle(self._call(getKey, arguments, 0));
+        };
       }
       if (setKey !== '') {
-        descriptor.set = (function() {
-          var params = [setKey].concat(Array.prototype.slice.call(arguments));
-          return _settle(Webview_.prototype.call.apply(this, params));
-        }).bind(this);
+        descriptor.set = function() {
+          return _settle(self._call(setKey, arguments, 0));
+        };
       }
       Object.defineProperty(at.holder, at.leaf, descriptor);
     };

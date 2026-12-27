@@ -194,13 +194,18 @@ func buildEventsScript(global string) string {
   function fire(name, args) {
     var fns = listeners[name];
     if (!fns) { return; }
-    fns.slice().forEach(function(fn) {
+    // Iterate the array captured at dispatch start, bounded by its initial
+    // length: listeners added during dispatch wait for the next event, and
+    // removals replace the stored array without mutating fns (matching the
+    // previous slice().forEach snapshot, without allocating per event).
+    var n = fns.length;
+    for (var i = 0; i < n; i++) {
       try {
-        fn.apply(null, args);
+        fns[i].apply(null, args);
       } catch (e) {
         console.error('appkit: event handler for "' + name + '" threw:', e);
       }
-    });
+    }
   }
   function emit(name) {
     var args = Array.prototype.slice.call(arguments, 1);
