@@ -48,9 +48,9 @@ func ensureMenuDelegate() (objc.ID, error) {
 		[]objc.MethodDef{{
 			Cmd: menuSel("menuItemClicked:"),
 			Fn: func(self objc.ID, _cmd objc.SEL, sender objc.ID) {
-				tag := objc.Send[int32](sender, menuSel("tag"))
+				tag := objc.Send[int](sender, menuSel("tag"))
 				menuMu.Lock()
-				fn := menuHandlers[tag]
+				fn := menuHandlers[int32(tag)]
 				menuMu.Unlock()
 				if fn != nil {
 					fn()

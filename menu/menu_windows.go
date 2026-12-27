@@ -187,21 +187,35 @@ func attachNative(handle unsafe.Pointer, items []Item) error {
 	if err != nil {
 		return err
 	}
-	oldProc := u32GetWindowLongPtrW(hwnd, gwlpWndProc)
-	if oldProc == 0 {
-		u32DestroyMenu(hmenu)
-		return fmt.Errorf("menu: GetWindowLongPtrW failed for hwnd %#x", hwnd)
-	}
-	winProcOnce.Do(func() { winProcCB = purego.NewCallback(winMenuWndProc) })
-	if u32SetWindowLongPtrW(hwnd, gwlpWndProc, winProcCB) == 0 {
-		u32DestroyMenu(hmenu)
-		return fmt.Errorf("menu: SetWindowLongPtrW failed for hwnd %#x", hwnd)
+	winMenuMu.Lock()
+	prev := winMenus[hwnd]
+	winMenuMu.Unlock()
+
+	var oldProc uintptr
+	if prev != nil {
+		// Already subclassed on this window: keep the original proc and swap
+		// the menu without installing a second subclass.
+		oldProc = prev.oldProc
+	} else {
+		oldProc = u32GetWindowLongPtrW(hwnd, gwlpWndProc)
+		if oldProc == 0 {
+			u32DestroyMenu(hmenu)
+			return fmt.Errorf("menu: GetWindowLongPtrW failed for hwnd %#x", hwnd)
+		}
+		winProcOnce.Do(func() { winProcCB = purego.NewCallback(winMenuWndProc) })
+		if u32SetWindowLongPtrW(hwnd, gwlpWndProc, winProcCB) == 0 {
+			u32DestroyMenu(hmenu)
+			return fmt.Errorf("menu: SetWindowLongPtrW failed for hwnd %#x", hwnd)
+		}
 	}
 	u32SetMenu(hwnd, hmenu)
 	u32DrawMenuBar(hwnd)
 	winMenuMu.Lock()
 	winMenus[hwnd] = &winMenuState{hwnd: hwnd, hmenu: hmenu, oldProc: oldProc}
 	winMenuMu.Unlock()
+	if prev != nil && prev.hmenu != 0 {
+		u32DestroyMenu(prev.hmenu)
+	}
 	return nil
 }
 

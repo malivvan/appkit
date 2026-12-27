@@ -43,7 +43,30 @@
 - [x] **Phase 5 — README + Makefile + final verification**: Auto-update /
       shortcuts / menus / multi-window docs, config reference, CLI table,
       Makefile targets, full verification.
-- [ ] **Final review**: verify against plan, fix gaps/bugs, final commit.
+- [x] **Final review**: verify against plan, fix gaps/bugs, final commit.
+
+### Review notes (found and fixed during final review)
+
+- **menu (Windows)**: `Attach` on a window that already has a menu installed now
+  keeps the original window proc instead of subclassing a second time (which
+  would recurse when forwarding `WM_COMMAND`) and destroys the previous `HMENU`.
+- **menu (macOS)**: read `NSMenuItem.tag` with `int` width (NSInteger) rather
+  than `int32`; restored the `menuSel` helper (and read the tag before dispatch).
+- **menu test**: replaced `unsafe.Pointer(uintptr(1))` with a real pointer so
+  `go vet` is clean.
+- **shortcut (Windows)**: dropped an unused channel.
+- **README Contents**: added the four new Desktop services entries.
+- **Android demo build note**: the demo's desktop/Android build tags are
+  pre-existing; `make cross-android` (`./...`) still passes.
+
+**Verification run:** `gofmt -l .`, `go vet ./...` (and darwin/windows for
+`menu/`+`shortcut/`), `go test -short ./...`, `go test -race ./menu/ ./shortcut/
+./android/` (+ `update/`), `go test -run 'Script|Bridge' -count=1 .`, `make bench`,
+`make check-imports`, `make cross cross-bsd`, `make cross-android`,
+`make cmd-build cmd-vet cmd-test`, `make update-build update-test`, and the
+`fcm/` tests all pass. The only failing test in this environment is the
+pre-existing desktop GTK `TestCreationTimeGeometry` (no display/window manager
+here), unrelated to these changes.
 
 ---
 
