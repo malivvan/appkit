@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/malivvan/appkit"
 )
 
 // testAppkitHome isolates the ~/.appkit layout (toolchain + scaffolds) in a
@@ -28,7 +30,7 @@ func TestGenerateRendersTemplate(t *testing.T) {
 	cfg := Default()
 	cfg.AppID = "com.example.remote"
 	cfg.Name = "Remote Control"
-	cfg.Permissions = []string{"camera", "location", "accessibility"}
+	cfg.Permissions = []string{"camera", "location", "accessibility", "boot", "foreground_service"}
 	if err := cfg.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -68,6 +70,7 @@ func TestGenerateRendersTemplate(t *testing.T) {
 		`android:name="android.permission.BIND_ACCESSIBILITY_SERVICE"`,
 		`AppkitAccessibilityService`,
 		`AppkitBootReceiver`,
+		`AppkitForegroundService`,
 	} {
 		if !strings.Contains(ms, want) {
 			t.Errorf("manifest missing %q", want)
@@ -542,5 +545,130 @@ func TestCleanKeepsScaffoldSources(t *testing.T) {
 		if _, err := os.Stat(p); err != nil {
 			t.Errorf("Clean removed scaffold source %s: %v", p, err)
 		}
+	}
+}
+
+func TestManifestConditionalSensitiveComponents(t *testing.T) {
+	testAppkitHome(t)
+
+	manifestFor := func(t *testing.T, perms []string) string {
+		t.Helper()
+		cfg := Default()
+		cfg.Permissions = perms
+		if err := cfg.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		proj, err := generate(cfg, t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(proj.Manifest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ms := string(data)
+		if strings.Contains(ms, "{{") {
+			t.Fatalf("manifest still has placeholders:\n%s", ms)
+		}
+		return ms
+	}
+
+	// A minimal app (appkit init + appkit build) must declare no sensitive
+	// components that would make Play Protect block sideloaded APKs.
+	minimal := manifestFor(t, nil)
+	for _, unwanted := range []string{
+		"AppkitAccessibilityService",
+		"AppkitForegroundService",
+		"AppkitBootReceiver",
+		"BIND_ACCESSIBILITY_SERVICE\"",
+		"FOREGROUND_SERVICE",
+		"RECEIVE_BOOT_COMPLETED",
+	} {
+		if strings.Contains(minimal, unwanted) {
+			t.Errorf("minimal manifest should not contain %q:\n%s", unwanted, minimal)
+		}
+	}
+	for _, want := range []string{
+		`tools:node="remove" />`,
+		`android:name="android.permission.USE_BIOMETRIC" tools:node="remove"`,
+		`android:name="android.permission.USE_FINGERPRINT" tools:node="remove"`,
+	} {
+		if !strings.Contains(minimal, want) {
+			t.Errorf("minimal manifest missing %q:\n%s", want, minimal)
+		}
+	}
+
+	// Enabling a permission key opts the matching component back in.
+	acc := manifestFor(t, []string{"accessibility"})
+	if !strings.Contains(acc, "AppkitAccessibilityService") {
+		t.Error("accessibility permission should declare AppkitAccessibilityService")
+	}
+	if strings.Contains(acc, "AppkitBootReceiver") || strings.Contains(acc, "AppkitForegroundService") {
+		t.Error("unrelated components should stay undeclared")
+	}
+	boot := manifestFor(t, []string{"boot"})
+	if !strings.Contains(boot, "AppkitBootReceiver") || !strings.Contains(boot, "RECEIVE_BOOT_COMPLETED") {
+		t.Error("boot permission should declare the boot receiver and permission")
+	}
+	fgs := manifestFor(t, []string{"foreground_service"})
+	if !strings.Contains(fgs, "AppkitForegroundService") || !strings.Contains(fgs, `android:name="android.permission.FOREGROUND_SERVICE"`) {
+		t.Error("foreground_service permission should declare the service and permissions")
+	}
+	bio := manifestFor(t, []string{"biometric"})
+	if strings.Contains(bio, `tools:node="remove"`) {
+		t.Errorf("biometric permission should keep the library permission:\n%s", bio)
+	}
+	if !strings.Contains(bio, `android:name="android.permission.USE_BIOMETRIC"`) {
+		t.Errorf("biometric permission missing USE_BIOMETRIC:\n%s", bio)
+	}
+}
+
+func TestGenerateUsesDefaultAppkitIcon(t *testing.T) {
+	testAppkitHome(t)
+	root := t.TempDir()
+	cfg := Default()
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	proj, err := generate(cfg, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		dir  string
+		size int
+	}{
+		{"mipmap-mdpi", 48}, {"mipmap-hdpi", 72}, {"mipmap-xhdpi", 96},
+		{"mipmap-xxhdpi", 144}, {"mipmap-xxxhdpi", 192},
+	} {
+		want := appkit.ScaleIconPNG(appkit.EmbeddedIcon(), tc.size)
+		if len(want) == 0 {
+			t.Fatalf("built-in icon did not scale to %d", tc.size)
+		}
+		for _, name := range []string{"ic_launcher.png", "ic_launcher_round.png"} {
+			p := filepath.Join(proj.Dir, "app", "src", "main", "res", tc.dir, name)
+			got, err := os.ReadFile(p)
+			if err != nil {
+				t.Fatalf("missing %s: %v", p, err)
+			}
+			if !bytes.Equal(got, want) {
+				t.Errorf("%s does not match the built-in appkit icon", p)
+			}
+		}
+	}
+}
+
+func TestTemplateHasNoBakedLauncherIcons(t *testing.T) {
+	err := fs.WalkDir(templateFS, "template", func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() && strings.HasSuffix(strings.ToLower(p), ".png") {
+			t.Errorf("template embeds %s; launcher icons must come from EmbeddedIcon or package.icon", p)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }

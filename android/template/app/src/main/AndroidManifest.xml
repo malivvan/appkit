@@ -2,12 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- WebView + foreground-service base permissions (always present). -->
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
-
-    <!-- Permissions generated from appkit.yml (see `appkit permissions`). -->
+    <!-- Permissions generated from appkit.yml (see `appkit perm list`). -->
 {{PERMISSIONS}}
+{{PERMISSION_REMOVALS}}
 
     <!-- Optional hardware (required=false) implied by the permissions. -->
 {{FEATURES}}
@@ -51,35 +48,9 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
-
-        <!-- Keep-alive foreground service. -->
-        <service
-            android:name=".AppkitForegroundService"
-            android:exported="false"
-            android:foregroundServiceType="dataSync" />
-
-        <!-- Auto-start keep-alive after boot when previously enabled. -->
-        <receiver
-            android:name=".AppkitBootReceiver"
-            android:exported="true"
-            android:enabled="true">
-            <intent-filter>
-                <action android:name="android.intent.action.BOOT_COMPLETED" />
-            </intent-filter>
-        </receiver>
-
-        <!-- Remote UI control (enabled by the user in Settings > Accessibility). -->
-        <service
-            android:name=".AppkitAccessibilityService"
-            android:exported="false"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-            <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService" />
-            </intent-filter>
-            <meta-data
-                android:name="android.accessibilityservice"
-                android:resource="@xml/accessibility_service_config" />
-        </service>
+{{FOREGROUND_SERVICE}}
+{{BOOT_RECEIVER}}
+{{ACCESSIBILITY_SERVICE}}
     </application>
 
 </manifest>

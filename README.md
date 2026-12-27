@@ -277,7 +277,12 @@ Commands: `init`, `perm list|add|remove|preset`, `build`, `pack`, `run`, `dev`,
 name, version, SDK levels, ABIs, permission keys, Go build tags/ldflags, output
 dir and the `package:` section. Permissions are data
 (`appkit.AndroidPermissionCatalog` / `AndroidPermissionPresets`); the manifest
-is generated at build time. Signed releases read `APPKIT_KEYSTORE_FILE`,
+is generated at build time. Only enabled permission keys are declared: the
+accessibility service, keep-alive foreground service and boot receiver (plus
+library-injected permissions such as `USE_BIOMETRIC`) are omitted unless their
+keys are enabled, so a default `appkit init` + `appkit build` APK does not
+declare sensitive components that Google Play Protect blocks when sideloaded.
+Signed releases read `APPKIT_KEYSTORE_FILE`,
 `APPKIT_KEYSTORE_PASSWORD`, `APPKIT_KEY_ALIAS`, `APPKIT_KEY_PASSWORD`; without
 them release falls back to the debug keystore. `doctor --fix --yes` installs the
 SDK/NDK/JDK on CachyOS/Arch and Ubuntu/Debian; the appkit-managed SDK/NDK live in
@@ -372,7 +377,8 @@ package:
 theme icons (16-256 px) plus the `.desktop` `Icon=` entry, the Windows `.exe`
 resource and MSI shortcut icon, the macOS `.icns` in the `.app` bundle, and the
 Android launcher mipmaps (`ic_launcher.png` / `ic_launcher_round.png`, 48-192
-px). When unset, appkit's built-in icon (`app.png`) is used.
+px, generated at scaffold-sync time). When unset, appkit's built-in icon
+(`app.png`) is used on every platform, Android included.
 
 ## Demos & testing
 

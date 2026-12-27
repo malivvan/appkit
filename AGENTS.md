@@ -133,6 +133,14 @@ the contract: follow it unless a change explicitly and deliberately rewrites it.
   (generate/compile/assemble) re-syncs the scaffold from the current config and
   embedded template first, so settings and template changes are always applied.
   The managed SDK/NDK live in `~/.appkit/sdk` with shell env in `~/.appkit/env`.
+- **Manifest components are permission-gated.** The Android template always
+  renders the launcher mipmaps from appkit's built-in icon (or `package.icon`);
+  no branded default icons live in `android/template/`. Sensitive manifest
+  pieces - the accessibility service, keep-alive foreground service, boot
+  receiver, and permissions contributed by library manifests (e.g.
+  `USE_BIOMETRIC` from androidx.biometric) - are only declared when their
+  `appkit.yml` permission key is enabled, so default builds do not trigger
+  Google Play Protect's "App blocked to protect your device" sideload block.
 - **The binding surface is the API.** Do not add reflection-driven convenience
   (struct walking, method expansion, tags) - the kind-dispatch rule is the whole
   contract and keeps the JS bridge small and predictable.

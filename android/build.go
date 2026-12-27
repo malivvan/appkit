@@ -157,6 +157,9 @@ func generate(cfg *Config, rootDir string) (*Project, error) {
 		"{{PERMISSIONS}}":    strings.TrimRight(permXML, "\n"),
 		"{{FEATURES}}":       strings.TrimRight(featXML, "\n"),
 	}
+	for k, v := range manifestConditionals(cfg) {
+		repl[k] = v
+	}
 
 	// Render every template file in memory first, then sync the scaffold once.
 	files := map[string][]byte{}
@@ -189,8 +192,9 @@ func generate(cfg *Config, rootDir string) (*Project, error) {
 		return nil, err
 	}
 
-	// Apply the configured launcher icon over the template's default mipmaps
-	// before syncing (so defaults are restored when the icon is removed).
+	// Render the launcher icons (the configured PNG, or the built-in appkit
+	// icon by default) in the same sync pass so they always match the config
+	// and no stale/branded default icons can survive.
 	iconFiles, err := androidIconFiles(cfg, rootDir)
 	if err != nil {
 		return nil, err
