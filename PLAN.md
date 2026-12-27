@@ -134,7 +134,7 @@ Same Go types/signatures as desktop (parity is automatic); Android-specific beha
 - [x] **Phase 4** — `android/` build-tool package + `cmd/` CLI + tests (host tests green; `make check-imports` green; `go run ./cmd version` works).
 - [x] **Phase 5** — Java template renames + JNI protocol tweak + `example/` (example module builds/vets).
 - [x] **Phase 6** — Makefile (`cross-android`) / CI (android build + import gate) / build matrix.
-- [ ] **Phase 7** — README + final verification.
+- [x] **Phase 7** — README + final verification (all DoD checks pass).
 - [ ] **Review** — full diff vs plan, fix gaps/bugs, final commit.
 
 ### Phase notes / detailed guidance

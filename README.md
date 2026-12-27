@@ -1,9 +1,11 @@
 # appkit [![Go Reference](https://pkg.go.dev/badge/github.com/malivvan/appkit.svg)](https://pkg.go.dev/github.com/malivvan/appkit) [![Release](https://img.shields.io/github/v/release/malivvan/appkit.svg?sort=semver)](https://github.com/malivvan/appkit/releases/latest) [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 **appkit** drives the web engine the operating system already ships (WKWebView,
-WebView2, WebKitGTK) behind one Go API, and layers the desktop services on top:
-windows, drag regions, native dialogs, notifications, clipboard, tray, single-
-instance, URL/file opening, and autostart.
+WebView2, WebKitGTK, and the Android system WebView) behind one Go API, and layers
+the platform services on top: windows, drag regions, native dialogs,
+notifications, clipboard, tray, single-instance, URL/file opening, and
+autostart - plus an Android backend with native device features and a build
+tool that produces APKs.
 
 Platform libraries are loaded at runtime with [purego](https://github.com/malivvan/purego),
 so any target cross-compiles from any host - no MinGW, no sysroots, `go install` just works.
@@ -30,6 +32,7 @@ based on the OS.
 | NetBSD  | amd64, arm64*                                                                    | WebKitGTK |
 | Windows | amd64, arm64*, 386                                                               | WebView2  |
 | Darwin  | amd64, arm64*                                                                    | WKWebView |
+| Android | arm64, arm64* (via the Android build tool, JNI/cgo)                              | WebView   |
 
 > Architectures marked with a `*` have only been tested to compile, not to run. If somebody has
 > a machine of that architecture and can verify the runtime, please open an issue.
@@ -202,6 +205,77 @@ with `View.Window` and use the platform API.
 window). Opt in deliberately - the default protects destructive interfaces from
 stray activation clicks. `Focus` recovers focus when your app knowingly took it
 away; prefer it over `Raise`.
+
+## Android
+
+Android is a first-class backend: the same `App`/`View`/bindings/events API runs
+over the Android system WebView (JNI bridge to a small Java host), and
+`App.FS` is served in-process at `https://appkit.localhost/` via
+`WebViewAssetLoader` (no localhost port). `app://` URLs work unchanged - they are
+rewritten to that origin. One fullscreen view per process; window chrome, dialogs,
+reveal and autostart return `ErrUnsupported`; `App.Backend()` is `"android"`.
+
+```go
+import "github.com/malivvan/appkit"
+
+func main() {
+	app := &appkit.App{
+		Name: "My App",
+		FS:   frontend, // served at https://appkit.localhost/
+		Exit: true,
+	}
+	view := &appkit.View{URL: "app://app/index.html"}
+	if err := app.Show(view); err != nil { log.Fatal(err) }
+	if err := app.Wait(); err != nil { log.Fatal(err) }
+}
+```
+
+On Android the build tool injects `appkit.RegisterAndroidMain(main)` via an
+overlay, so `main()` is invoked by the Java host at startup.
+
+### Native features
+
+`appkit.Android` exposes Android capabilities (all no-ops off Android):
+`Share`, `OpenURL`, `SetKeepAwake`, `SetTorch`, `SafeAreaJSON`, `SetBrightness`,
+`BrightnessJSON`, `AppInfoJSON`, `SetOrientation`, `OrientationJSON`,
+`SetStatusBar`, `BiometricAuthenticate`, `Notify`, `SecureSet`/`SecureGet`/
+`SecureDelete`, `Haptic`, `GetLocation`, `SetMotion`, `SetProximity`, `Speak`,
+`StopSpeak`, `StorageJSON`, `StoragePath`, `PowerJSON`, `NetworkJSON`,
+`SetKeyboardWatch`, `SetScreenProtect`, `CapturePhoto`, `CaptureVideo`,
+`StartForegroundService`, `StopForegroundService`, `AcquireWakeLock`,
+`ReleaseWakeLock`, `RequestIgnoreBatteryOptimization`,
+`IsIgnoringBatteryOptimizations`, `KeepAlive`, `PerformGlobalAction`,
+`DispatchGesture`, `CheckPermission`, `RequestPermission`, `RequestPermissions`.
+
+`appkit.OnAppEvent(t AppEventType, cb func(map[string]any)) func()` subscribes to
+typed Android events (`EventActivityCreated`, `EventActivityStarted`,
+`EventActivityResumed`, `EventActivityPaused`, `EventActivityStopped`,
+`EventApplicationLowMemory`, `EventBatteryChanged`, `EventNetworkChanged`,
+`EventThemeChanged`, `EventScreenLocked`, `EventScreenUnlocked`).
+
+### Build tool
+
+The Android build tool lives at `./cmd` and reads `appkit.yml` from the
+repository root. It needs the Android SDK/NDK and JDK 17+ only for Android
+builds; the rest of appkit never imports it.
+
+```sh
+go run ./cmd doctor --fix --yes     # install/inspect the Android toolchain
+go run ./cmd init                   # write appkit.yml (--scaffold for main.go+frontend)
+go run ./cmd perm add camera location   # or --preset remote_control
+go run ./cmd build                  # -> bin/<app>.apk
+go run ./cmd dev                    # build -> install -> launch -> logs -> watch
+```
+
+Commands: `init`, `perm list|add|remove|preset`, `build`, `pack`, `run`, `dev`,
+`device`, `logs`, `clean`, `doctor`, `version`. `appkit.yml` holds the app id,
+name, version, SDK levels, ABIs, permission keys, Go build tags/ldflags and
+output dir. Permissions are data (`appkit.AndroidPermissionCatalog` /
+`AndroidPermissionPresets`); the manifest is generated at build time.
+Signed releases read `APPKIT_KEYSTORE_FILE`, `APPKIT_KEYSTORE_PASSWORD`,
+`APPKIT_KEY_ALIAS`, `APPKIT_KEY_PASSWORD`; without them release falls back to the
+debug keystore. `go run ./cmd doctor --fix --yes` installs the SDK/NDK/JDK on
+CachyOS/Arch and Ubuntu/Debian and writes `~/.appkit/env`.
 
 ## Demos & testing
 
