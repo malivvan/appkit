@@ -370,6 +370,28 @@ func (i *controller) getBounds(r *rect) {
 	purego.SyscallN(i.vtbl.GetBounds, uintptr(unsafe.Pointer(i)), uintptr(unsafe.Pointer(r)))
 }
 
+// putBounds calls ICoreWebView2Controller::put_Bounds with the RECT argument
+// ABI appropriate to the target architecture: 386 passes the four fields as
+// separate stack arguments, arm64 passes them packed into two registers, and
+// amd64 passes a RECT pointer.
+func (i *controller) putBounds(r rect) {
+	switch runtime.GOARCH {
+	case "386":
+		purego.SyscallN(i.vtbl.PutBounds,
+			uintptr(unsafe.Pointer(i)),
+			uintptr(uint32(r.Left)),
+			uintptr(uint32(r.Top)),
+			uintptr(uint32(r.Right)),
+			uintptr(uint32(r.Bottom)))
+	case "arm64":
+		lo := uintptr(uint32(r.Left)) | uintptr(uint32(r.Top))<<32
+		hi := uintptr(uint32(r.Right)) | uintptr(uint32(r.Bottom))<<32
+		purego.SyscallN(i.vtbl.PutBounds, uintptr(unsafe.Pointer(i)), lo, hi)
+	default:
+		purego.SyscallN(i.vtbl.PutBounds, uintptr(unsafe.Pointer(i)), uintptr(unsafe.Pointer(&r)))
+	}
+}
+
 func (i *controller) AddRef()  { purego.SyscallN(i.vtbl.AddRef, uintptr(unsafe.Pointer(i))) }
 func (i *controller) Close()   { purego.SyscallN(i.vtbl.Close, uintptr(unsafe.Pointer(i))) }
 func (i *controller) Release() { purego.SyscallN(i.vtbl.Release, uintptr(unsafe.Pointer(i))) }

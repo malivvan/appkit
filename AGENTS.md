@@ -69,13 +69,12 @@ the contract: follow it unless a change explicitly and deliberately rewrites it.
   and `ScaleIconPNG`, reused by packaging and the Android launcher icon override.
 - `app_{darwin,unix,windows}.go` - per-platform app services: icon install,
   open/reveal, single-instance transport (Windows), autostart backend.
-- `bind_core.go` - binding model, reflection wrapper, batch planning, serial call
-  queue, `webview.Bind`.
 - `app_security.go` - the opt-in security model: `App.Security` (CSP,
   default-deny capabilities, allowed origins, engine version floor), per-view
   policy resolution, navigation decisions and bridge revocation.
-- `bind_guard.go` - declared argument scopes (`RegisterScope`) and path/URL
-  capability glob matching for binding arguments.
+- `bind_core.go` - binding model, reflection wrapper, batch planning, declared
+  argument scopes (`RegisterScope`) with path/URL capability glob matching,
+  serial call queue, `webview.Bind`.
 - `bind_bridge.go` - the generated JS bridge (init/bind/unbind scripts, JSON
   helpers). `//go:build !js`.
 - `bind_events.go` - the page-side pub/sub bridge and `View.On`/`Off`/`Emit`.
@@ -84,7 +83,8 @@ the contract: follow it unless a change explicitly and deliberately rewrites it.
   methods.
 - `lib_darwin.go` / `lib_unix.go` / `lib_windows.go` / `lib_android.go` - the
   per-platform engine: every direct platform-API call (WKWebView via objc,
-  WebKitGTK via GTK, WebView2 + Win32/COM, Android system WebView via JNI).
+  WebKitGTK via GTK, WebView2 + Win32/COM including the architecture-specific
+  `putBounds` FFI shim, Android system WebView via JNI).
   **No engine-independent code belongs here.**
 - `lib_android.go` (`android && cgo`) / `lib_android_nocgo.go` (`android && !cgo`) -
   the Android engine and its no-cgo tooling stubs (JNI bridge, `webview` over the
@@ -93,8 +93,6 @@ the contract: follow it unless a change explicitly and deliberately rewrites it.
   feature surface, `OnAppEvent`, and per-platform service stubs.
 - `app_permissions.go` - Android permission catalog, presets and manifest XML
   generators (shared by the runtime and the build tool).
-- `lib_windows_{386,amd64,arm64}.go` - the architecture-specific `putBounds`
-  FFI shim.
 - `android/` - the build-tool core: `appkit.yml` config (including the `package:`
   section), `~/.appkit` home layout (`home.go`: managed SDK, per-project
   scaffold dirs), Gradle scaffold generation/sync, NDK compile, Gradle assemble,

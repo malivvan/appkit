@@ -79,6 +79,10 @@ type wndClassExW struct {
 
 type msgStruct struct{ _ [6]uintptr }
 
+// notifyIconDataSize is the byte size of NOTIFYICONDATAW: 956 bytes on 32-bit
+// Windows and 976 on 64-bit. The struct-size assertions below verify it.
+const notifyIconDataSize = 956 + (unsafe.Sizeof(uintptr(0))-4)*5
+
 type notifyIconData struct {
 	cbSize           uint32
 	hWnd             uintptr

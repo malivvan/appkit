@@ -141,9 +141,11 @@ and hand it to `App.Show`. An `*App` is configuration plus a runtime scope, like
 `App.Quit`, or when the last window closes if `App.Exit` is true.
 
 **Secure Context** Assign an `io/fs.FS` to `App.FS` and every view is served from a
-uniform **`app://`** origin - no ports, secure, cross-origin isolated
-(COOP/COEP/CORP), so `localStorage`, `crypto.subtle`, `getUserMedia`, and
-**SharedArrayBuffer** all work. HTML files are templates executed with the
+uniform **`app://`** origin - no ports and a secure context. COOP/COEP/CORP
+isolation headers are attached wherever the backend can set response headers
+(loopback, WebView2 and Android), and **SharedArrayBuffer** is available on
+every backend, so `localStorage`, `crypto.subtle`, `getUserMedia` and
+`SharedArrayBuffer` all work. HTML files are templates executed with the
 requesting `View` as data (auto-escaped):
 
 ```html
@@ -323,9 +325,10 @@ typed Android events (`EventActivityCreated`, `EventActivityStarted`,
 
 The build/packaging CLI lives at `./cmd` as its own Go module
 (`github.com/malivvan/appkit/cmd`, with a `replace` to `..`), so its
-dependencies (nFPM, winres, ...) never leak into the appkit library module. It
-reads `appkit.yml`, searching upward from the current directory, or takes a
-global `--config` path. The repository's showcase app is `./demo`, which ships
+dependencies (nFPM, winres, ...) never leak into the appkit library module. The
+CLI module requires Go 1.27.4+ (its packaging dependencies do); the library
+itself requires Go 1.27.1+. It reads `appkit.yml`, searching upward from the
+current directory, or takes a global `--config` path. The repository's showcase app is `./demo`, which ships
 its own `demo/appkit.yml` (responsive desktop + Android UI, Android native
 bridge, and all packaging formats):
 

@@ -1464,6 +1464,16 @@ func (w *webview) beginWindowMove(p dragRequest) {
 	})
 }
 
+type cursorRequest struct {
+	Edge string `json:"edge"`
+}
+
+func parseCursor(params json.RawMessage) cursorRequest {
+	var p cursorRequest
+	decodeFirstParam(params, &p)
+	return p
+}
+
 func (w *webview) setEdgeCursor(edge string) {
 	if w.window == 0 {
 		return

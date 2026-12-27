@@ -1,11 +1,10 @@
-// Package build turns a validated appkit.yml config into an Android Gradle
-// project, compiles the Go app to a shared library with the NDK, and assembles
-// an APK.
-
+// build.go turns a validated appkit.yml config into an Android Gradle project,
+// compiles the Go app to a shared library with the NDK, and assembles an APK.
 package android
 
 import (
 	"bytes"
+	"embed"
 	"encoding/json"
 	"fmt"
 	"github.com/malivvan/appkit"
@@ -19,6 +18,11 @@ import (
 	"sort"
 	"strings"
 )
+
+// templateFS is the embedded Gradle/Java template tree (template/).
+//
+//go:embed template
+var templateFS embed.FS
 
 // Project is the materialized Gradle scaffold locations. The scaffold lives
 // persistently in ~/.appkit/projects/<project>-<hash>/, not in the app repo.

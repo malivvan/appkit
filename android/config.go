@@ -1,6 +1,6 @@
-// This file owns the appkit.yml schema: defaults, a dependency-free YAML
-// (subset) reader/writer, and validation.
-
+// Package android contains the Android build tool: appkit.yml configuration,
+// Gradle project generation, NDK compilation, toolchain doctor/install, and the
+// embedded Gradle/Java host template (package com.malivvan.appkit).
 package android
 
 import (
