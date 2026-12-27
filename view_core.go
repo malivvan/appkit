@@ -483,8 +483,7 @@ const appRegionScriptTmpl = `(function() {
       setTimeout(retry, 10);
     }
   })();
-})()
-`
+})();`
 
 func buildRegionScript(resizable, postRegions bool, platform string) string {
 	return fmt.Sprintf(appRegionScriptTmpl, jsonQuote(platform), resizable, postRegions,

@@ -212,7 +212,7 @@ func buildEventsScript(global string) string {
   }
   function _dispatch(name, args) { fire(name, args); }
   window.__API__ = { on: on, off: off, emit: emit, _dispatch: _dispatch };
-})()`
+})();`
 	return strings.ReplaceAll(tpl, "__API__", global)
 }
 

@@ -509,16 +509,14 @@ func (w *webview) pushUserScript(src string) {
 
 // runtimeScript returns the full document-start script: every injected user
 // script (bridge init, events) followed by the current binding install script.
+// joinScripts terminates each script with a semicolon so adjacent IIFEs can
+// never be parsed as a single call expression.
 func (w *webview) runtimeScript() string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	var b strings.Builder
-	for _, src := range w.userScriptSrcs {
-		b.WriteString(src)
-		b.WriteString("\n")
-	}
-	b.WriteString(buildBindScript(w.bindingEntries()))
-	return b.String()
+	scripts := append([]string(nil), w.userScriptSrcs...)
+	scripts = append(scripts, buildBindScript(w.bindingEntries()))
+	return joinScripts(scripts...)
 }
 
 func (w *webview) Init(js string)    { w.pushUserScript(js) }

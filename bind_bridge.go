@@ -257,7 +257,7 @@ const initBridgeTail = `)(message);
 })()`
 
 func buildInitScript(postFn string) string {
-	return initBridgeHead + postFn + initBridgeTail
+	return initBridgeHead + postFn + initBridgeTail + ";"
 }
 
 func buildBindScript(entries []binding) string {
@@ -272,7 +272,7 @@ func buildBindScript(entries []binding) string {
 	for _, e := range sorted {
 		b.WriteString("\tw." + bindInstallExpr(e) + ";\n")
 	}
-	b.WriteString("\tw.freezeBinds();\n})()")
+	b.WriteString("\tw.freezeBinds();\n})();")
 	return b.String()
 }
 
@@ -323,13 +323,33 @@ func buildLiveBindScript(entries []binding) string {
 		b.WriteString(bindFailureJS("err", e.name))
 		b.WriteString("}")
 	}
-	b.WriteString("w.freezeBinds();})()")
+	b.WriteString("w.freezeBinds();})();")
 	return b.String()
 }
 
 func buildLiveUnbindScript(name string) string {
 	return "(function(){var w=window.__webview__;if(!w){return;}try{w.onUnbind(" +
-		jsonQuote(name) + ");}catch(err){" + bindFailureJS("err", name) + "}})()"
+		jsonQuote(name) + ");}catch(err){" + bindFailureJS("err", name) + "}})();"
+}
+
+// joinScripts concatenates standalone scripts into one document-start script.
+// Each part is semicolon-terminated: without the separator, a script ending in
+// `})()` followed by one starting with `(` is parsed as a call on the result of
+// the first IIFE (JavaScript's automatic semicolon insertion does not insert a
+// semicolon before `(`), which broke every Android document-start script.
+func joinScripts(scripts ...string) string {
+	var b strings.Builder
+	for _, src := range scripts {
+		if strings.TrimSpace(src) == "" {
+			continue
+		}
+		b.WriteString(src)
+		if !strings.HasSuffix(strings.TrimRight(src, " \t\r\n"), ";") {
+			b.WriteByte(';')
+		}
+		b.WriteByte('\n')
+	}
+	return strings.TrimRight(b.String(), "\n")
 }
 
 func callBinding(fn func(id, req string) (any, error), id, req string) (status int, result string) {

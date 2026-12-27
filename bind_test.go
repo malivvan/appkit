@@ -279,7 +279,7 @@ func TestCreateBindScriptSortedDeterministic(t *testing.T) {
 			t.Fatalf("script not sorted by name:\n%s", script)
 		}
 	}
-	if !strings.HasSuffix(script, "w.freezeBinds();\n})()") {
+	if !strings.HasSuffix(script, "w.freezeBinds();\n})();") {
 		t.Fatalf("script must end with freezeBinds:\n%s", script)
 	}
 	if again := buildBindScript(entries); again != script {
@@ -399,6 +399,62 @@ func TestSerialQueueRunsInOrder(t *testing.T) {
 	for pos, task := range got {
 		if task != pos {
 			t.Fatalf("task %d ran at position %d - workQueue is out of order", task, pos)
+		}
+	}
+}
+
+func TestJoinedScriptsAreStatementSafe(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not available")
+	}
+	post := `function(message) {
+  return window.__appkitbridge__.postMessage(message);
+}`
+	scripts := []string{
+		buildInitScript(post),
+		buildEventsScript("events"),
+		buildBindScript([]binding{{
+			name: "api.ping", kind: bindingFunc, gettable: true,
+			fn: func(id, req string) (any, error) { return "pong", nil },
+		}}),
+	}
+	cases := map[string]string{
+		"joined": joinScripts(scripts...),
+		// Every generated script is also semicolon-terminated on its own, so
+		// naive newline concatenation cannot recreate the Android ASI bug.
+		"naive": strings.Join(scripts, "\n"),
+	}
+	for name, src := range cases {
+		harness := `
+const posts = [];
+global.window = global;
+window.crypto = { getRandomValues: function(a) { for (let i = 0; i < a.length; i++) { a[i] = i + 1; } return a; } };
+window.__appkitbridge__ = { postMessage: function(m) { posts.push(JSON.parse(m)); } };
+` + src + `
+if (typeof window.api !== 'object' || typeof window.api.ping !== 'function') {
+  console.error('window.api.ping missing');
+  process.exit(1);
+}
+const pending = window.api.ping();
+if (posts.length !== 1 || posts[0].method !== 'api.ping') {
+  console.error('unexpected posts: ' + JSON.stringify(posts));
+  process.exit(1);
+}
+window.__webview__.onReply(posts[0].id, 0, JSON.stringify('pong'));
+pending.then(function(v) {
+  if (v !== 'pong') { process.exit(1); }
+  console.log('PASS');
+}, function(e) { console.error(e); process.exit(1); });
+`
+		cmd := exec.Command(node, "-")
+		cmd.Stdin = strings.NewReader(harness)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s runtime script failed: %v\n%s", name, err, out)
+		}
+		if !strings.Contains(string(out), "PASS") {
+			t.Fatalf("%s runtime script did not pass: %s", name, out)
 		}
 	}
 }

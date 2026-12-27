@@ -133,6 +133,12 @@ the contract: follow it unless a change explicitly and deliberately rewrites it.
   (generate/compile/assemble) re-syncs the scaffold from the current config and
   embedded template first, so settings and template changes are always applied.
   The managed SDK/NDK live in `~/.appkit/sdk` with shell env in `~/.appkit/env`.
+- **Generated page scripts are statement-safe.** Every generated script is
+  semicolon-terminated and scripts combined into one payload (the Android
+  document-start runtime script) go through `joinScripts`. JavaScript's ASI
+  does not insert a semicolon before a leading `(`, so concatenating IIFEs with
+  a bare newline parses the next script as a call on the first one's result and
+  aborts before bindings are installed.
 - **Manifest components are permission-gated.** The Android template always
   renders the launcher mipmaps from appkit's built-in icon (or `package.icon`);
   no branded default icons live in `android/template/`. Sensitive manifest
