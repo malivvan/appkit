@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.AppkitApp" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <!-- Primary brand color. -->
+        <item name="colorPrimary">@color/appkit_blue</item>
+        <item name="colorPrimaryVariant">@color/appkit_blue_dark</item>
+        <item name="colorOnPrimary">@android:color/white</item>
+        <!-- Status bar color. -->
+        <item name="android:statusBarColor">@color/appkit_background</item>
+        <item name="android:navigationBarColor">@color/appkit_background</item>
+        <!-- Window background -->
+        <item name="android:windowBackground">@color/appkit_background</item>
+    </style>
+</resources>

@@ -30,13 +30,13 @@ type AndroidPermissionEntry struct {
 
 // AndroidPermission is one permissionCatalog permEntry.
 type AndroidPermission struct {
-	Key                         string
-	Manifest                    []string                 // plain permission names (without the android.permission. prefix stripped)
-	Entries                     []AndroidPermissionEntry // per-permEntry attributes for manifest generation
-	AndroidPermissionProtection AndroidPermissionProtection
-	Runtime                     bool   // requires a runtime request (dangerous)
-	Feature                     string // optional <uses-feature> name (e.g. "android.hardware.camera")
-	Notes                       string
+	Key        string
+	Manifest   []string                 // plain permission names (without the android.permission. prefix stripped)
+	Entries    []AndroidPermissionEntry // per-permEntry attributes for manifest generation
+	Protection AndroidPermissionProtection
+	Runtime    bool   // requires a runtime request (dangerous)
+	Feature    string // optional <uses-feature> name (e.g. "android.hardware.camera")
+	Notes      string
 }
 
 const permPkg = "android.permission."
@@ -50,26 +50,26 @@ func permEntry(name string) AndroidPermissionEntry {
 var permissionCatalog = []AndroidPermission{
 	{
 		Key: "location", Manifest: []string{"ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION"},
-		Entries:                     []AndroidPermissionEntry{permEntry("ACCESS_FINE_LOCATION"), permEntry("ACCESS_COARSE_LOCATION")},
-		AndroidPermissionProtection: AndroidPermissionDangerous, Runtime: true, Feature: "android.hardware.location.gps",
+		Entries:    []AndroidPermissionEntry{permEntry("ACCESS_FINE_LOCATION"), permEntry("ACCESS_COARSE_LOCATION")},
+		Protection: AndroidPermissionDangerous, Runtime: true, Feature: "android.hardware.location.gps",
 		Notes: "Used by Android.GetLocation; request both on first use.",
 	},
 	{
 		Key: "camera", Manifest: []string{"CAMERA"},
-		Entries:                     []AndroidPermissionEntry{permEntry("CAMERA")},
-		AndroidPermissionProtection: AndroidPermissionDangerous, Runtime: true, Feature: "android.hardware.camera",
+		Entries:    []AndroidPermissionEntry{permEntry("CAMERA")},
+		Protection: AndroidPermissionDangerous, Runtime: true, Feature: "android.hardware.camera",
 		Notes: "Native capture plus in-page getUserMedia via onPermissionRequest.",
 	},
 	{
 		Key: "microphone", Manifest: []string{"RECORD_AUDIO"},
-		Entries:                     []AndroidPermissionEntry{permEntry("RECORD_AUDIO")},
-		AndroidPermissionProtection: AndroidPermissionDangerous, Runtime: true, Feature: "android.hardware.microphone",
+		Entries:    []AndroidPermissionEntry{permEntry("RECORD_AUDIO")},
+		Protection: AndroidPermissionDangerous, Runtime: true, Feature: "android.hardware.microphone",
 		Notes: "Granted to the WebView for getUserMedia (audio capture).",
 	},
 	{
 		Key: "contacts", Manifest: []string{"READ_CONTACTS", "WRITE_CONTACTS", "GET_ACCOUNTS"},
-		Entries:                     []AndroidPermissionEntry{permEntry("READ_CONTACTS"), permEntry("WRITE_CONTACTS"), permEntry("GET_ACCOUNTS")},
-		AndroidPermissionProtection: AndroidPermissionDangerous, Runtime: true,
+		Entries:    []AndroidPermissionEntry{permEntry("READ_CONTACTS"), permEntry("WRITE_CONTACTS"), permEntry("GET_ACCOUNTS")},
+		Protection: AndroidPermissionDangerous, Runtime: true,
 		Notes: "Read via ContentResolver; accounts lookup.",
 	},
 	{
@@ -79,31 +79,31 @@ var permissionCatalog = []AndroidPermission{
 			{Name: permPkg + "WRITE_EXTERNAL_STORAGE", MaxAPI: 32},
 			permEntry("READ_MEDIA_IMAGES"), permEntry("READ_MEDIA_VIDEO"), permEntry("READ_MEDIA_AUDIO"),
 		},
-		AndroidPermissionProtection: AndroidPermissionDangerous, Runtime: true,
+		Protection: AndroidPermissionDangerous, Runtime: true,
 		Notes: "Legacy pair capped at API 32; media permissions apply on API 33+.",
 	},
 	{
 		Key: "storage_all_files", Manifest: []string{"MANAGE_EXTERNAL_STORAGE"},
-		Entries:                     []AndroidPermissionEntry{{Name: permPkg + "MANAGE_EXTERNAL_STORAGE", Protected: true}},
-		AndroidPermissionProtection: AndroidPermissionSpecial, Runtime: false,
+		Entries:    []AndroidPermissionEntry{{Name: permPkg + "MANAGE_EXTERNAL_STORAGE", Protected: true}},
+		Protection: AndroidPermissionSpecial, Runtime: false,
 		Notes: "All-files access via system Settings (Play-restricted); opt-in only.",
 	},
 	{
 		Key: "sms", Manifest: []string{"SEND_SMS", "RECEIVE_SMS", "READ_SMS", "RECEIVE_WAP_PUSH", "RECEIVE_MMS"},
-		Entries:                     []AndroidPermissionEntry{permEntry("SEND_SMS"), permEntry("RECEIVE_SMS"), permEntry("READ_SMS"), permEntry("RECEIVE_WAP_PUSH"), permEntry("RECEIVE_MMS")},
-		AndroidPermissionProtection: AndroidPermissionDangerous, Runtime: true, Feature: "android.hardware.telephony",
+		Entries:    []AndroidPermissionEntry{permEntry("SEND_SMS"), permEntry("RECEIVE_SMS"), permEntry("READ_SMS"), permEntry("RECEIVE_WAP_PUSH"), permEntry("RECEIVE_MMS")},
+		Protection: AndroidPermissionDangerous, Runtime: true, Feature: "android.hardware.telephony",
 		Notes: "Send via SmsManager; read via Telephony.Sms.",
 	},
 	{
 		Key: "call_log", Manifest: []string{"READ_CALL_LOG", "WRITE_CALL_LOG"},
-		Entries:                     []AndroidPermissionEntry{permEntry("READ_CALL_LOG"), permEntry("WRITE_CALL_LOG")},
-		AndroidPermissionProtection: AndroidPermissionDangerous, Runtime: true, Feature: "android.hardware.telephony",
+		Entries:    []AndroidPermissionEntry{permEntry("READ_CALL_LOG"), permEntry("WRITE_CALL_LOG")},
+		Protection: AndroidPermissionDangerous, Runtime: true, Feature: "android.hardware.telephony",
 		Notes: "PROCESS_OUTGOING_CALLS is signature-level and intentionally excluded.",
 	},
 	{
 		Key: "calendar", Manifest: []string{"READ_CALENDAR", "WRITE_CALENDAR"},
-		Entries:                     []AndroidPermissionEntry{permEntry("READ_CALENDAR"), permEntry("WRITE_CALENDAR")},
-		AndroidPermissionProtection: AndroidPermissionDangerous, Runtime: true,
+		Entries:    []AndroidPermissionEntry{permEntry("READ_CALENDAR"), permEntry("WRITE_CALENDAR")},
+		Protection: AndroidPermissionDangerous, Runtime: true,
 		Notes: "Via CalendarContract.",
 	},
 	{
@@ -112,53 +112,53 @@ var permissionCatalog = []AndroidPermission{
 			permEntry("BODY_SENSORS"), permEntry("HIGH_SAMPLING_RATE_SENSORS"),
 			{Name: permPkg + "ACTIVITY_RECOGNITION"},
 		},
-		AndroidPermissionProtection: AndroidPermissionDangerous, Runtime: true, Feature: "android.hardware.sensor.accelerometer",
+		Protection: AndroidPermissionDangerous, Runtime: true, Feature: "android.hardware.sensor.accelerometer",
 		Notes: "Accelerometer/proximity need no permission; these cover health/sampling extras.",
 	},
 	{
 		Key: "accessibility", Manifest: []string{"BIND_ACCESSIBILITY_SERVICE"},
-		Entries:                     []AndroidPermissionEntry{{Name: permPkg + "BIND_ACCESSIBILITY_SERVICE", Protected: true}},
-		AndroidPermissionProtection: AndroidPermissionSignature, Runtime: false,
+		Entries:    []AndroidPermissionEntry{{Name: permPkg + "BIND_ACCESSIBILITY_SERVICE", Protected: true}},
+		Protection: AndroidPermissionSignature, Runtime: false,
 		Notes: "AndroidPermissionSignature permission; enabled manually in Settings > Accessibility.",
 	},
 	{
 		Key: "internet", Manifest: []string{"INTERNET"},
-		Entries:                     []AndroidPermissionEntry{permEntry("INTERNET")},
-		AndroidPermissionProtection: AndroidPermissionNormal, Notes: "Required by the WebView; always present.",
+		Entries:    []AndroidPermissionEntry{permEntry("INTERNET")},
+		Protection: AndroidPermissionNormal, Notes: "Required by the WebView; always present.",
 	},
 	{
 		Key: "network_state", Manifest: []string{"ACCESS_NETWORK_STATE"},
-		Entries:                     []AndroidPermissionEntry{permEntry("ACCESS_NETWORK_STATE")},
-		AndroidPermissionProtection: AndroidPermissionNormal, Notes: "Network connectivity/type events.",
+		Entries:    []AndroidPermissionEntry{permEntry("ACCESS_NETWORK_STATE")},
+		Protection: AndroidPermissionNormal, Notes: "Network connectivity/type events.",
 	},
 	{
 		Key: "wifi_state", Manifest: []string{"ACCESS_WIFI_STATE"},
-		Entries:                     []AndroidPermissionEntry{permEntry("ACCESS_WIFI_STATE")},
-		AndroidPermissionProtection: AndroidPermissionNormal, Notes: "Wi-Fi state queries.",
+		Entries:    []AndroidPermissionEntry{permEntry("ACCESS_WIFI_STATE")},
+		Protection: AndroidPermissionNormal, Notes: "Wi-Fi state queries.",
 	},
 	{
 		Key: "vibrate", Manifest: []string{"VIBRATE"},
-		Entries:                     []AndroidPermissionEntry{permEntry("VIBRATE")},
-		AndroidPermissionProtection: AndroidPermissionNormal, Notes: "Haptics and vibration.",
+		Entries:    []AndroidPermissionEntry{permEntry("VIBRATE")},
+		Protection: AndroidPermissionNormal, Notes: "Haptics and vibration.",
 	},
 	{
 		Key: "wake_lock", Manifest: []string{"WAKE_LOCK"},
-		Entries:                     []AndroidPermissionEntry{permEntry("WAKE_LOCK")},
-		AndroidPermissionProtection: AndroidPermissionNormal, Notes: "Keep the process awake for background work.",
+		Entries:    []AndroidPermissionEntry{permEntry("WAKE_LOCK")},
+		Protection: AndroidPermissionNormal, Notes: "Keep the process awake for background work.",
 	},
 
 	// --- Remote-control & keep-alive set ------------------------------------
 
 	{
 		Key: "notifications", Manifest: []string{"POST_NOTIFICATIONS"},
-		Entries:                     []AndroidPermissionEntry{permEntry("POST_NOTIFICATIONS")},
-		AndroidPermissionProtection: AndroidPermissionDangerous, Runtime: true,
+		Entries:    []AndroidPermissionEntry{permEntry("POST_NOTIFICATIONS")},
+		Protection: AndroidPermissionDangerous, Runtime: true,
 		Notes: "Android 13+ runtime permission for notifications/foreground-service prompt.",
 	},
 	{
 		Key: "background_location", Manifest: []string{"ACCESS_BACKGROUND_LOCATION"},
-		Entries:                     []AndroidPermissionEntry{permEntry("ACCESS_BACKGROUND_LOCATION")},
-		AndroidPermissionProtection: AndroidPermissionDangerous, Runtime: true,
+		Entries:    []AndroidPermissionEntry{permEntry("ACCESS_BACKGROUND_LOCATION")},
+		Protection: AndroidPermissionDangerous, Runtime: true,
 		Notes: "API 29+ background location; request after foreground location is granted.",
 	},
 	{
@@ -170,86 +170,86 @@ var permissionCatalog = []AndroidPermission{
 			permEntry("FOREGROUND_SERVICE_MICROPHONE"), permEntry("FOREGROUND_SERVICE_CAMERA"),
 			permEntry("FOREGROUND_SERVICE_PHONE_CALL"),
 		},
-		AndroidPermissionProtection: AndroidPermissionNormal, Notes: "Required for the keep-alive foreground service.",
+		Protection: AndroidPermissionNormal, Notes: "Required for the keep-alive foreground service.",
 	},
 	{
 		Key: "boot", Manifest: []string{"RECEIVE_BOOT_COMPLETED"},
-		Entries:                     []AndroidPermissionEntry{permEntry("RECEIVE_BOOT_COMPLETED")},
-		AndroidPermissionProtection: AndroidPermissionNormal, Notes: "Auto-start the keep-alive service after device boot.",
+		Entries:    []AndroidPermissionEntry{permEntry("RECEIVE_BOOT_COMPLETED")},
+		Protection: AndroidPermissionNormal, Notes: "Auto-start the keep-alive service after device boot.",
 	},
 	{
 		Key: "battery_optimization", Manifest: []string{"REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"},
-		Entries:                     []AndroidPermissionEntry{permEntry("REQUEST_IGNORE_BATTERY_OPTIMIZATIONS")},
-		AndroidPermissionProtection: AndroidPermissionNormal, Notes: "Ask the user to exempt the app from Doze (keep-alive).",
+		Entries:    []AndroidPermissionEntry{permEntry("REQUEST_IGNORE_BATTERY_OPTIMIZATIONS")},
+		Protection: AndroidPermissionNormal, Notes: "Ask the user to exempt the app from Doze (keep-alive).",
 	},
 	{
 		Key: "overlay", Manifest: []string{"SYSTEM_ALERT_WINDOW"},
-		Entries:                     []AndroidPermissionEntry{{Name: permPkg + "SYSTEM_ALERT_WINDOW", Protected: true}},
-		AndroidPermissionProtection: AndroidPermissionSpecial, Runtime: false, Notes: "Draw over other apps; granted via system Settings.",
+		Entries:    []AndroidPermissionEntry{{Name: permPkg + "SYSTEM_ALERT_WINDOW", Protected: true}},
+		Protection: AndroidPermissionSpecial, Runtime: false, Notes: "Draw over other apps; granted via system Settings.",
 	},
 	{
-		Key:                         "phone_state",
-		Manifest:                    []string{"READ_PHONE_STATE", "CALL_PHONE", "ANSWER_PHONE_CALLS", "READ_PHONE_NUMBERS"},
-		Entries:                     []AndroidPermissionEntry{permEntry("READ_PHONE_STATE"), permEntry("CALL_PHONE"), permEntry("ANSWER_PHONE_CALLS"), permEntry("READ_PHONE_NUMBERS")},
-		AndroidPermissionProtection: AndroidPermissionDangerous, Runtime: true, Feature: "android.hardware.telephony",
+		Key:        "phone_state",
+		Manifest:   []string{"READ_PHONE_STATE", "CALL_PHONE", "ANSWER_PHONE_CALLS", "READ_PHONE_NUMBERS"},
+		Entries:    []AndroidPermissionEntry{permEntry("READ_PHONE_STATE"), permEntry("CALL_PHONE"), permEntry("ANSWER_PHONE_CALLS"), permEntry("READ_PHONE_NUMBERS")},
+		Protection: AndroidPermissionDangerous, Runtime: true, Feature: "android.hardware.telephony",
 		Notes: "Phone state and call control (remote control).",
 	},
 	{
 		Key: "wifi_control", Manifest: []string{"CHANGE_WIFI_STATE", "NEARBY_WIFI_DEVICES"},
-		Entries:                     []AndroidPermissionEntry{permEntry("CHANGE_WIFI_STATE"), permEntry("NEARBY_WIFI_DEVICES")},
-		AndroidPermissionProtection: AndroidPermissionDangerous, Runtime: true, Feature: "android.hardware.wifi",
+		Entries:    []AndroidPermissionEntry{permEntry("CHANGE_WIFI_STATE"), permEntry("NEARBY_WIFI_DEVICES")},
+		Protection: AndroidPermissionDangerous, Runtime: true, Feature: "android.hardware.wifi",
 		Notes: "Toggle Wi-Fi and list nearby devices (API 33+).",
 	},
 	{
 		Key: "bluetooth", Manifest: []string{"BLUETOOTH_CONNECT", "BLUETOOTH_SCAN"},
-		Entries:                     []AndroidPermissionEntry{permEntry("BLUETOOTH_CONNECT"), permEntry("BLUETOOTH_SCAN")},
-		AndroidPermissionProtection: AndroidPermissionDangerous, Runtime: true, Feature: "android.hardware.bluetooth",
+		Entries:    []AndroidPermissionEntry{permEntry("BLUETOOTH_CONNECT"), permEntry("BLUETOOTH_SCAN")},
+		Protection: AndroidPermissionDangerous, Runtime: true, Feature: "android.hardware.bluetooth",
 		Notes: "API 31+ Bluetooth control.",
 	},
 	{
 		Key: "device_admin", Manifest: []string{"BIND_DEVICE_ADMIN"},
-		Entries:                     []AndroidPermissionEntry{{Name: permPkg + "BIND_DEVICE_ADMIN", Protected: true}},
-		AndroidPermissionProtection: AndroidPermissionSignature, Runtime: false, Notes: "Device administration (lock/wipe); enabled in Settings.",
+		Entries:    []AndroidPermissionEntry{{Name: permPkg + "BIND_DEVICE_ADMIN", Protected: true}},
+		Protection: AndroidPermissionSignature, Runtime: false, Notes: "Device administration (lock/wipe); enabled in Settings.",
 	},
 	{
 		Key: "usage_stats", Manifest: []string{"PACKAGE_USAGE_STATS"},
-		Entries:                     []AndroidPermissionEntry{{Name: permPkg + "PACKAGE_USAGE_STATS", Protected: true}},
-		AndroidPermissionProtection: AndroidPermissionSpecial, Runtime: false, Notes: "App usage stats; granted in Settings > Usage access.",
+		Entries:    []AndroidPermissionEntry{{Name: permPkg + "PACKAGE_USAGE_STATS", Protected: true}},
+		Protection: AndroidPermissionSpecial, Runtime: false, Notes: "App usage stats; granted in Settings > Usage access.",
 	},
 	{
 		Key: "packages", Manifest: []string{"QUERY_ALL_PACKAGES"},
-		Entries:                     []AndroidPermissionEntry{{Name: permPkg + "QUERY_ALL_PACKAGES", Protected: true}},
-		AndroidPermissionProtection: AndroidPermissionSpecial, Runtime: false, Notes: "List installed packages (Play-restricted).",
+		Entries:    []AndroidPermissionEntry{{Name: permPkg + "QUERY_ALL_PACKAGES", Protected: true}},
+		Protection: AndroidPermissionSpecial, Runtime: false, Notes: "List installed packages (Play-restricted).",
 	},
 	{
 		Key: "screen_control", Manifest: []string{"DISABLE_KEYGUARD", "EXPAND_STATUS_BAR"},
-		Entries:                     []AndroidPermissionEntry{permEntry("DISABLE_KEYGUARD"), permEntry("EXPAND_STATUS_BAR")},
-		AndroidPermissionProtection: AndroidPermissionNormal, Notes: "Keyguard and status-bar control for remote control.",
+		Entries:    []AndroidPermissionEntry{permEntry("DISABLE_KEYGUARD"), permEntry("EXPAND_STATUS_BAR")},
+		Protection: AndroidPermissionNormal, Notes: "Keyguard and status-bar control for remote control.",
 	},
 	{
 		Key: "exact_alarm", Manifest: []string{"SCHEDULE_EXACT_ALARM"},
-		Entries:                     []AndroidPermissionEntry{permEntry("SCHEDULE_EXACT_ALARM")},
-		AndroidPermissionProtection: AndroidPermissionSpecial, Runtime: false, Notes: "Exact scheduling (API 31+); granted in Settings.",
+		Entries:    []AndroidPermissionEntry{permEntry("SCHEDULE_EXACT_ALARM")},
+		Protection: AndroidPermissionSpecial, Runtime: false, Notes: "Exact scheduling (API 31+); granted in Settings.",
 	},
 	{
 		Key: "notification_policy", Manifest: []string{"ACCESS_NOTIFICATION_POLICY"},
-		Entries:                     []AndroidPermissionEntry{permEntry("ACCESS_NOTIFICATION_POLICY")},
-		AndroidPermissionProtection: AndroidPermissionNormal, Notes: "Read/modify Do Not Disturb state.",
+		Entries:    []AndroidPermissionEntry{permEntry("ACCESS_NOTIFICATION_POLICY")},
+		Protection: AndroidPermissionNormal, Notes: "Read/modify Do Not Disturb state.",
 	},
 	{
 		Key: "system_settings", Manifest: []string{"WRITE_SETTINGS"},
-		Entries:                     []AndroidPermissionEntry{{Name: permPkg + "WRITE_SETTINGS", Protected: true}},
-		AndroidPermissionProtection: AndroidPermissionSpecial, Runtime: false, Notes: "Modify system settings; granted in Settings.",
+		Entries:    []AndroidPermissionEntry{{Name: permPkg + "WRITE_SETTINGS", Protected: true}},
+		Protection: AndroidPermissionSpecial, Runtime: false, Notes: "Modify system settings; granted in Settings.",
 	},
 	{
 		Key: "biometric", Manifest: []string{"USE_BIOMETRIC"},
-		Entries:                     []AndroidPermissionEntry{permEntry("USE_BIOMETRIC")},
-		AndroidPermissionProtection: AndroidPermissionNormal, Notes: "Biometric prompt.",
+		Entries:    []AndroidPermissionEntry{permEntry("USE_BIOMETRIC")},
+		Protection: AndroidPermissionNormal, Notes: "Biometric prompt.",
 	},
 	{
 		Key: "kill_background", Manifest: []string{"KILL_BACKGROUND_PROCESSES"},
-		Entries:                     []AndroidPermissionEntry{permEntry("KILL_BACKGROUND_PROCESSES")},
-		AndroidPermissionProtection: AndroidPermissionNormal, Notes: "Stop background processes.",
+		Entries:    []AndroidPermissionEntry{permEntry("KILL_BACKGROUND_PROCESSES")},
+		Protection: AndroidPermissionNormal, Notes: "Stop background processes.",
 	},
 }
 

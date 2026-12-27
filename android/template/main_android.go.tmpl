@@ -1,0 +1,12 @@
+//go:build android
+
+package main
+
+import "github.com/malivvan/appkit"
+
+func init() {
+	// Register main function to be called when the Android app initializes.
+	// In c-shared build mode main() is not invoked automatically, so the Java
+	// host calls nativeInit which starts it on a goroutine.
+	appkit.RegisterAndroidMain(main)
+}
