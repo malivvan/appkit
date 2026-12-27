@@ -2,6 +2,7 @@ package appkit
 
 import (
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -229,7 +230,7 @@ func (w *webview) sessionOK(session string) bool {
 	if w.security == nil || w.security.session == "" {
 		return true
 	}
-	return session == w.security.session
+	return subtle.ConstantTimeCompare([]byte(session), []byte(w.security.session)) == 1
 }
 
 // authorizeBind rejects a live binding install the view's capability does not

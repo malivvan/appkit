@@ -20,7 +20,8 @@ const (
 // Source configures the GitHub Releases HTTP transport. The zero value talks to
 // the public GitHub API with a 30s-timeout client. Set BaseURL/Client for tests
 // or GitHub Enterprise, and Token (or GITHUB_TOKEN) for private repos and rate
-// limits.
+// limits. Downloaded assets are capped at 1 GiB (maxAssetBytes) and streamed to
+// a temp file by downloadTo.
 type Source struct {
 	BaseURL   string
 	Token     string

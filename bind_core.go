@@ -830,6 +830,10 @@ func expandScopeVars(pat string, vars map[string]string) (string, bool) {
 
 // matchPathGlob matches a slash-separated path against a glob where ** matches
 // any number of segments and each other segment uses path.Match semantics.
+//
+// The ** branch uses recursive backtracking (worst-case O(n^2)); scope globs are
+// short and developer-defined (never page-controlled), so this is bounded in
+// practice and not memoized.
 func matchPathGlob(pattern, target string) bool {
 	return matchGlobSegments(strings.Split(pattern, "/"), strings.Split(target, "/"))
 }

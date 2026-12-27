@@ -41,6 +41,11 @@ type contentResponse struct {
 
 type contentFunc func(*contentRequest) *contentResponse
 
+// fsContentFunc serves App.FS under the app:// origin. Asset bytes are read from
+// the FS on each request; parsed HTML templates are cached separately (see
+// parsedTemplate). That keeps dynamic FS implementations correct at the cost of
+// re-reading static assets on reload — acceptable because embed.FS reads are
+// cheap and the engine caches responses per page load.
 func fsContentFunc(root fs.FS, view *View) contentFunc {
 	if root == nil {
 		return nil
