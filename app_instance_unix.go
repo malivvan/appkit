@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net"
 	"os"
 	"path/filepath"
@@ -109,6 +110,9 @@ func acquireInstanceLock(id string, onMessage func([]string)) (*instanceGuard, e
 		return nil, err
 	}
 	// The socket must not be group/world accessible even if the directory is.
+	// Tighten it immediately after bind; runtimeDir() guarantees a per-user
+	// 0700 directory (or XDG_RUNTIME_DIR), which closes the tiny pre-chmod
+	// window for any other local user.
 	_ = os.Chmod(sockPath, 0o600)
 	go serveInstanceSocket(ln, onMessage)
 
@@ -146,9 +150,16 @@ func serveInstanceSocket(ln net.Listener, onMessage func([]string)) {
 				return
 			}
 			var args []string
-			if json.Unmarshal(data, &args) == nil && onMessage != nil {
-				onMessage(args)
+			if json.Unmarshal(data, &args) != nil || onMessage == nil {
+				return
 			}
+			// A panic in the user's App.Exec must not take down the process.
+			defer func() {
+				if r := recover(); r != nil {
+					log.Printf("appkit: single-instance Exec panicked: %v", r)
+				}
+			}()
+			onMessage(args)
 		}()
 	}
 }
@@ -159,6 +170,11 @@ var errPeerCredUnsupported = errors.New("peer credentials unsupported")
 
 // peerTrusted reports whether conn comes from the same effective UID. A peer
 // we cannot verify is rejected.
+//
+// On platforms without a peer-credential API, peerUID returns
+// errPeerCredUnsupported and this falls back to trusting the connection. That
+// fallback is only sound because runtimeDir() is a per-user 0700 directory
+// (XDG_RUNTIME_DIR or privateFallbackDir) that no other local user can access.
 func peerTrusted(conn net.Conn) bool {
 	uc, ok := conn.(*net.UnixConn)
 	if !ok {

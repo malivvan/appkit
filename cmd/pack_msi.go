@@ -62,6 +62,12 @@ func packWindows(opts windowsPackOptions) ([]string, error) {
 	if binary == "" {
 		binary = name
 	}
+	if err := android.ValidatePackName("package.name", name); err != nil {
+		return nil, err
+	}
+	if err := android.ValidatePackName("package.binary", binary); err != nil {
+		return nil, err
+	}
 	displayName := cfg.Name
 	if displayName == "" {
 		displayName = name

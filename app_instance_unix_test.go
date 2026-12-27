@@ -101,3 +101,46 @@ func TestInstanceSocketDropsOversizedMessage(t *testing.T) {
 		t.Fatal("valid message was not delivered")
 	}
 }
+
+func TestInstanceSocketRecoversExecPanic(t *testing.T) {
+	dir := t.TempDir()
+	sock := filepath.Join(dir, "inst-panic.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Skipf("unix sockets unavailable: %v", err)
+	}
+	defer func() { _ = ln.Close() }()
+	got := make(chan []string, 1)
+	go serveInstanceSocket(ln, func(args []string) {
+		got <- args
+		panic("exec boom")
+	})
+
+	send := func(msg string) {
+		conn, err := net.Dial("unix", sock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = conn.Write([]byte(msg))
+		_ = conn.Close()
+	}
+	send(`["first"]`)
+	select {
+	case args := <-got:
+		if len(args) != 1 || args[0] != "first" {
+			t.Fatalf("args = %v, want [first]", args)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("first message was not delivered")
+	}
+	// The server must keep serving after the panicking Exec.
+	send(`["second"]`)
+	select {
+	case args := <-got:
+		if len(args) != 1 || args[0] != "second" {
+			t.Fatalf("args = %v, want [second]", args)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("server stopped serving after a panicking Exec")
+	}
+}

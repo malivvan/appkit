@@ -303,6 +303,16 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("unknown package architecture %q (valid: amd64, arm64, 386, riscv64, ppc64le, s390x, loong64)", a)
 		}
 	}
+	if c.Package.Name != "" {
+		if err := ValidatePackName("package.name", c.Package.Name); err != nil {
+			return err
+		}
+	}
+	if c.Package.Binary != "" {
+		if err := ValidatePackName("package.binary", c.Package.Binary); err != nil {
+			return err
+		}
+	}
 	if err := ValidateUpdatePublicKey(c.Update.PublicKey); err != nil {
 		return err
 	}
@@ -310,6 +320,21 @@ func (c *Config) Validate() error {
 	case "", "stable", "beta":
 	default:
 		return fmt.Errorf("invalid update channel %q (want stable or beta)", c.Update.Channel)
+	}
+	return nil
+}
+
+// ValidatePackName validates a packaging name component (package.name,
+// package.binary) that is used as a directory/file component and in generated
+// metadata. It rejects path separators, control characters, and ".." so a
+// misconfigured value cannot write outside the output directory. Empty is
+// rejected here; callers that allow an unset value check that first.
+func ValidatePackName(field, value string) error {
+	if value == "" || strings.TrimSpace(value) != value {
+		return fmt.Errorf("%s must not be empty or have surrounding whitespace", field)
+	}
+	if strings.ContainsAny(value, "/\\\x00\r\n") || strings.Contains(value, "..") || value == "." {
+		return fmt.Errorf("%s %q must not contain path separators, control characters, or '..'", field, value)
 	}
 	return nil
 }

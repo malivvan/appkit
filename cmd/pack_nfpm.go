@@ -220,6 +220,12 @@ func packLinux(opts linuxPackOptions) ([]string, error) {
 	if binary == "" {
 		binary = name
 	}
+	if err := android.ValidatePackName("package.name", name); err != nil {
+		return nil, err
+	}
+	if err := android.ValidatePackName("package.binary", binary); err != nil {
+		return nil, err
+	}
 	displayName := cfg.Name
 	if displayName == "" {
 		displayName = name
@@ -390,16 +396,43 @@ func desktopEntry(displayName, comment, binary, iconName string) string {
 	var b strings.Builder
 	b.WriteString("[Desktop Entry]\n")
 	b.WriteString("Type=Application\n")
-	fmt.Fprintf(&b, "Name=%s\n", displayName)
+	fmt.Fprintf(&b, "Name=%s\n", desktopText(displayName))
 	if comment != "" {
-		fmt.Fprintf(&b, "Comment=%s\n", comment)
+		fmt.Fprintf(&b, "Comment=%s\n", desktopText(comment))
 	}
-	fmt.Fprintf(&b, "Exec=%s\n", binary)
+	fmt.Fprintf(&b, "Exec=%s\n", desktopExecQuote(binary))
 	if iconName != "" {
-		fmt.Fprintf(&b, "Icon=%s\n", iconName)
+		fmt.Fprintf(&b, "Icon=%s\n", desktopText(iconName))
 	}
 	b.WriteString("Terminal=false\n")
 	b.WriteString("Categories=Utility;\n")
+	return b.String()
+}
+
+// desktopText strips characters that would break a single-line .desktop entry
+// field (CR/LF/NUL).
+func desktopText(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\r' || r == 0 {
+			return ' '
+		}
+		return r
+	}, s)
+}
+
+// desktopExecQuote quotes an Exec= argument per the freedesktop desktop-entry
+// spec: wrap in double quotes and escape '\', '"', '`' and '$'.
+func desktopExecQuote(s string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, r := range s {
+		switch r {
+		case '\\', '"', '`', '$':
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	b.WriteByte('"')
 	return b.String()
 }
 

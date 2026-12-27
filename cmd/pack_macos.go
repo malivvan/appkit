@@ -38,6 +38,12 @@ func packDarwin(opts darwinPackOptions) ([]string, error) {
 	if binary == "" {
 		binary = name
 	}
+	if err := android.ValidatePackName("package.name", name); err != nil {
+		return nil, err
+	}
+	if err := android.ValidatePackName("package.binary", binary); err != nil {
+		return nil, err
+	}
 	displayName := cfg.Name
 	if displayName == "" {
 		displayName = name
@@ -87,7 +93,7 @@ func packDarwin(opts darwinPackOptions) ([]string, error) {
 	produced := []string{uniPath}
 
 	if !opts.noDesktop && cfg.Package.Desktop {
-		appDir := filepath.Join(opts.outputDir, displayName+".app")
+		appDir := filepath.Join(opts.outputDir, safeBundleName(displayName)+".app")
 		Step("creating " + Cyan(displayName+".app") + " bundle")
 		if err := writeMacAppBundle(appDir, displayName, desc, binary, cfg.AppID, cfg.Version, uniPath, icon); err != nil {
 			return produced, err
@@ -95,6 +101,25 @@ func packDarwin(opts darwinPackOptions) ([]string, error) {
 		produced = append(produced, appDir)
 	}
 	return produced, nil
+}
+
+// safeBundleName turns a display name into a single safe path component for the
+// .app bundle directory (no separators, no traversal, no control characters).
+func safeBundleName(s string) string {
+	s = strings.TrimSpace(s)
+	s = strings.Map(func(r rune) rune {
+		switch r {
+		case '/', '\\', ':', 0, '\n', '\r':
+			return '-'
+		}
+		return r
+	}, s)
+	s = strings.ReplaceAll(s, "..", ".")
+	s = strings.Trim(s, ". ")
+	if s == "" {
+		return "app"
+	}
+	return s
 }
 
 // createUniversalMachO writes a Mach-O universal ("fat") binary combining the
