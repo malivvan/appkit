@@ -174,6 +174,10 @@ public class MainActivity extends AppCompatActivity {
         settings.setSupportZoom(true);
         settings.setBuiltInZoomControls(true);
         settings.setDisplayZoomControls(false);
+        // Desktop engines ignore the viewport meta tag and never zoom out to
+        // fit: lay out at the WebView width in CSS pixels at scale 1.
+        settings.setUseWideViewPort(false);
+        settings.setLoadWithOverviewMode(false);
         settings.setRenderPriority(WebSettings.RenderPriority.HIGH);
 
         // Enable debugging in debug builds

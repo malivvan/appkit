@@ -66,3 +66,18 @@ func TestMainActivityZoomMatchesDesktop(t *testing.T) {
 		}
 	}
 }
+
+// TestMainActivityViewportMatchesDesktop guards desktop rendering parity:
+// desktop engines ignore the viewport meta tag and never load in overview
+// (zoomed-out) mode, so the WebView must lay out at its width in CSS pixels.
+func TestMainActivityViewportMatchesDesktop(t *testing.T) {
+	src := readMainActivityTemplate(t)
+	for _, want := range []string{
+		"settings.setUseWideViewPort(false)",
+		"settings.setLoadWithOverviewMode(false)",
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("MainActivity must call %s to match desktop viewport scaling", want)
+		}
+	}
+}
