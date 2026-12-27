@@ -160,6 +160,9 @@ public class MainActivity extends AppCompatActivity {
         // Match the desktop engines' standard layout: the WebView default
         // (NARROW_COLUMNS) reflows page text into narrow columns.
         settings.setLayoutAlgorithm(WebSettings.LayoutAlgorithm.NORMAL);
+        // Keep text at the authored size regardless of the system font scale
+        // (WebView otherwise multiplies text zoom by Configuration.fontScale).
+        settings.setTextZoom(100);
         settings.setRenderPriority(WebSettings.RenderPriority.HIGH);
 
         // Enable debugging in debug builds

@@ -23,3 +23,13 @@ func TestMainActivityUsesStandardLayoutAlgorithm(t *testing.T) {
 		t.Fatal("MainActivity must set WebSettings.LayoutAlgorithm.NORMAL to match desktop layout")
 	}
 }
+
+// TestMainActivityPinsTextZoom guards desktop rendering parity: Android WebView
+// applies the system font scale to text unless the embedder calls setTextZoom,
+// while desktop renders text at its authored size.
+func TestMainActivityPinsTextZoom(t *testing.T) {
+	src := readMainActivityTemplate(t)
+	if !strings.Contains(src, "settings.setTextZoom(100)") {
+		t.Fatal("MainActivity must pin WebSettings text zoom to 100% to match desktop text rendering")
+	}
+}
