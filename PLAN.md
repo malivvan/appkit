@@ -21,9 +21,9 @@
 - [x] **Phase 0 — Groundwork**: permission keys, manifest placeholders/conditionals,
       strings, `AppkitServiceEvents` + JNI export, `AppEventType` constants,
       presets, tests.
-- [ ] **Phase 1 — Runtime-granted capabilities**: usage stats, all files, install
+- [x] **Phase 1 — Runtime-granted capabilities**: usage stats, all files, install
       unknown apps, system settings, DND, exact alarms, accessibility request,
-      battery MCP.
+      battery MCP (MCP catalog entries handled in the Cross-cutting phase).
 - [ ] **Phase 2 — Bound services**: notification listener, device admin,
       background location service.
 - [ ] **Phase 3 — Complex services**: VPN (fd handoff + consent), call screening

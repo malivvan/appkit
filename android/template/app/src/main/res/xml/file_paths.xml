@@ -3,4 +3,6 @@
     <!-- Camera captures are written here and shared with the camera app via the
          FileProvider. -->
     <cache-path name="captures" path="captures/" />
+    <!-- APKs staged for the system installer (Install unknown apps). -->
+    <files-path name="apk" path="apk/" />
 </paths>

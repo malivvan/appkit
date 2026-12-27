@@ -2,10 +2,14 @@ package com.malivvan.appkit;
 
 import android.app.Activity;
 import android.app.AlarmManager;
+import android.app.AppOpsManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.app.usage.UsageEvents;
+import android.app.usage.UsageStats;
+import android.app.usage.UsageStatsManager;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -33,6 +37,7 @@ import android.net.Uri;
 import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
@@ -56,6 +61,7 @@ import androidx.biometric.BiometricPrompt;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.RemoteInput;
 import androidx.core.content.ContextCompat;
+import androidx.core.content.FileProvider;
 import androidx.fragment.app.FragmentActivity;
 import androidx.security.crypto.EncryptedSharedPreferences;
 import androidx.security.crypto.MasterKey;
@@ -209,6 +215,7 @@ public class AppkitBridge {
 
     public void onResume() {
         if (initialized) nativeOnResume();
+        emitExactAlarmState();
     }
 
     public void onPause() {
@@ -2045,5 +2052,408 @@ public class AppkitBridge {
     /** Capture a screenshot; the result arrives as the "common:screenshot" event. */
     public void accessibilityScreenshot() {
         mainHandler.post(() -> AppkitAccessibilityService.screenshot());
+    }
+
+    // MARK: - Special access & runtime capabilities ----------------------------
+
+    /** Open Settings > Accessibility so the user can enable the appkit service. */
+    public void openAccessibilitySettings() {
+        mainHandler.post(() -> {
+            try {
+                Intent intent = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                activity.startActivity(intent);
+            } catch (Exception e) {
+                Log.e(TAG, "openAccessibilitySettings failed", e);
+            }
+        });
+    }
+
+    /** True when the app has been granted Usage Access (PACKAGE_USAGE_STATS). */
+    public boolean hasUsageAccess() {
+        try {
+            AppOpsManager ops = (AppOpsManager) activity.getSystemService(Context.APP_OPS_SERVICE);
+            if (ops == null) return false;
+            int mode = ops.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS,
+                    android.os.Process.myUid(), activity.getPackageName());
+            return mode == AppOpsManager.MODE_ALLOWED;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** Open Settings > Usage access. */
+    public void requestUsageAccess() {
+        mainHandler.post(() -> {
+            try {
+                Intent intent = new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS);
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                activity.startActivity(intent);
+            } catch (Exception e) {
+                Log.e(TAG, "requestUsageAccess failed", e);
+            }
+        });
+    }
+
+    private static int parseUsageInterval(String s) {
+        switch (s == null ? "" : s.toLowerCase()) {
+            case "weekly": return UsageStatsManager.INTERVAL_WEEKLY;
+            case "monthly": return UsageStatsManager.INTERVAL_MONTHLY;
+            case "yearly": return UsageStatsManager.INTERVAL_YEARLY;
+            case "best": return UsageStatsManager.INTERVAL_BEST;
+            case "daily":
+            default: return UsageStatsManager.INTERVAL_DAILY;
+        }
+    }
+
+    /**
+     * Query usage stats for a range JSON:
+     * {"begin":ms,"end":ms,"interval":"daily|weekly|monthly|yearly|best"}.
+     */
+    public String usageStatsJson(final String rangeJson) {
+        try {
+            JSONObject o = new JSONObject(rangeJson == null ? "{}" : rangeJson);
+            long begin = o.optLong("begin", System.currentTimeMillis() - 24L * 3600_000L);
+            long end = o.optLong("end", System.currentTimeMillis());
+            int interval = parseUsageInterval(o.optString("interval", "daily"));
+            UsageStatsManager mgr = (UsageStatsManager)
+                    activity.getSystemService(Context.USAGE_STATS_SERVICE);
+            if (mgr == null) return secureError("usage stats unavailable");
+            java.util.List<UsageStats> stats = mgr.queryUsageStats(interval, begin, end);
+            JSONArray arr = new JSONArray();
+            if (stats != null) {
+                for (UsageStats s : stats) {
+                    arr.put(new JSONObject()
+                            .put("packageName", s.getPackageName())
+                            .put("firstTimeStamp", s.getFirstTimeStamp())
+                            .put("lastTimeStamp", s.getLastTimeStamp())
+                            .put("totalTimeInForeground", s.getTotalTimeInForeground())
+                            .put("lastTimeUsed", s.getLastTimeUsed()));
+                }
+            }
+            return new JSONObject().put("ok", true).put("stats", arr).toString();
+        } catch (Exception e) {
+            return secureError(e.getMessage());
+        }
+    }
+
+    /** Query usage events for a range JSON: {"begin":ms,"end":ms}. */
+    public String usageEventsJson(final String rangeJson) {
+        try {
+            JSONObject o = new JSONObject(rangeJson == null ? "{}" : rangeJson);
+            long begin = o.optLong("begin", System.currentTimeMillis() - 24L * 3600_000L);
+            long end = o.optLong("end", System.currentTimeMillis());
+            UsageStatsManager mgr = (UsageStatsManager)
+                    activity.getSystemService(Context.USAGE_STATS_SERVICE);
+            if (mgr == null) return secureError("usage stats unavailable");
+            UsageEvents events = mgr.queryEvents(begin, end);
+            JSONArray arr = new JSONArray();
+            if (events != null) {
+                UsageEvents.Event ev = new UsageEvents.Event();
+                while (events.hasNextEvent()) {
+                    events.getNextEvent(ev);
+                    arr.put(new JSONObject()
+                            .put("packageName", ev.getPackageName())
+                            .put("eventType", ev.getEventType())
+                            .put("timeStamp", ev.getTimeStamp()));
+                }
+            }
+            return new JSONObject().put("ok", true).put("events", arr).toString();
+        } catch (Exception e) {
+            return secureError(e.getMessage());
+        }
+    }
+
+    /** True when the app has All Files Access (MANAGE_EXTERNAL_STORAGE). */
+    public boolean hasAllFilesAccess() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                return Environment.isExternalStorageManager();
+            }
+            return activity.checkSelfPermission("android.permission.WRITE_EXTERNAL_STORAGE")
+                    == PackageManager.PERMISSION_GRANTED;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** Open the system All files access settings screen. */
+    public void requestAllFilesAccess() {
+        mainHandler.post(() -> {
+            try {
+                Intent intent;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    intent = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION);
+                    intent.setData(Uri.parse("package:" + activity.getPackageName()));
+                } else {
+                    intent = new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION);
+                }
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                activity.startActivity(intent);
+            } catch (Exception e) {
+                Log.e(TAG, "requestAllFilesAccess failed", e);
+            }
+        });
+    }
+
+    /** True when the app may request installs of unknown apps. */
+    public boolean canInstallUnknownApps() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                return activity.getPackageManager().canRequestPackageInstalls();
+            }
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** Open Settings > Install unknown apps for this app. */
+    public void requestInstallUnknownApps() {
+        mainHandler.post(() -> {
+            try {
+                Intent intent = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES);
+                intent.setData(Uri.parse("package:" + activity.getPackageName()));
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                activity.startActivity(intent);
+            } catch (Exception e) {
+                Log.e(TAG, "requestInstallUnknownApps failed", e);
+            }
+        });
+    }
+
+    /** Present the system installer for an APK at the given path. */
+    public void installApk(final String path) {
+        mainHandler.post(() -> {
+            try {
+                if (path == null || path.isEmpty()) {
+                    emitEvent("common:install", "{\"ok\":false,\"error\":\"empty path\"}");
+                    return;
+                }
+                java.io.File src = new java.io.File(path);
+                if (!src.exists()) {
+                    emitEvent("common:install", "{\"ok\":false,\"error\":\"file not found\"}");
+                    return;
+                }
+                java.io.File dir = new java.io.File(activity.getFilesDir(), "apk");
+                if (!dir.exists()) dir.mkdirs();
+                java.io.File dest = new java.io.File(dir,
+                        src.getName().toLowerCase().endsWith(".apk") ? src.getName() : "install.apk");
+                try (java.io.InputStream in = new java.io.FileInputStream(src);
+                     java.io.OutputStream out = new java.io.FileOutputStream(dest)) {
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                }
+                Uri uri = FileProvider.getUriForFile(activity,
+                        activity.getPackageName() + ".fileprovider", dest);
+                Intent intent = new Intent(Intent.ACTION_VIEW);
+                intent.setDataAndType(uri, "application/vnd.android.package-archive");
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        | Intent.FLAG_ACTIVITY_NEW_TASK);
+                activity.startActivity(intent);
+                emitEvent("common:install", "{\"ok\":true}");
+            } catch (Exception e) {
+                Log.e(TAG, "installApk failed", e);
+                emitEvent("common:install", "{\"ok\":false,\"error\":\"installer unavailable\"}");
+            }
+        });
+    }
+
+    /** True when the app has WRITE_SETTINGS access. */
+    public boolean canWriteSettings() {
+        try {
+            return Settings.System.canWrite(activity);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** Open Settings > Modify system settings for this app. */
+    public void requestWriteSettings() {
+        mainHandler.post(() -> {
+            try {
+                Intent intent = new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS);
+                intent.setData(Uri.parse("package:" + activity.getPackageName()));
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                activity.startActivity(intent);
+            } catch (Exception e) {
+                Log.e(TAG, "requestWriteSettings failed", e);
+            }
+        });
+    }
+
+    private String namespaceGet(String ns, String key) {
+        android.content.ContentResolver cr = activity.getContentResolver();
+        switch (ns == null ? "system" : ns) {
+            case "secure": return Settings.Secure.getString(cr, key);
+            case "global": return Settings.Global.getString(cr, key);
+            case "system":
+            default: return Settings.System.getString(cr, key);
+        }
+    }
+
+    private boolean namespaceSet(String ns, String key, String value) {
+        android.content.ContentResolver cr = activity.getContentResolver();
+        switch (ns == null ? "system" : ns) {
+            case "secure": return Settings.Secure.putString(cr, key, value);
+            case "global": return Settings.Global.putString(cr, key, value);
+            case "system":
+            default: return Settings.System.putString(cr, key, value);
+        }
+    }
+
+    /** Read a system setting: {"namespace":"system|secure|global","key":"..."}. */
+    public String systemSettingGet(final String reqJson) {
+        try {
+            JSONObject req = new JSONObject(reqJson == null ? "{}" : reqJson);
+            String key = req.optString("key", "");
+            if (key.isEmpty()) return secureError("empty key");
+            String value = namespaceGet(req.optString("namespace", "system"), key);
+            return new JSONObject().put("ok", true).put("value", value).toString();
+        } catch (Exception e) {
+            return secureError(e.getMessage());
+        }
+    }
+
+    /** Write a system setting: {"namespace":..,"key":..,"value":..}. */
+    public String systemSettingSet(final String reqJson) {
+        try {
+            JSONObject req = new JSONObject(reqJson == null ? "{}" : reqJson);
+            String key = req.optString("key", "");
+            if (key.isEmpty()) return secureError("empty key");
+            boolean ok = namespaceSet(req.optString("namespace", "system"), key,
+                    req.optString("value", ""));
+            if (!ok) return secureError("write failed");
+            return "{\"ok\":true}";
+        } catch (Exception e) {
+            return secureError(e.getMessage());
+        }
+    }
+
+    /** True when the app can read/modify Do Not Disturb. */
+    public boolean hasNotificationPolicyAccess() {
+        try {
+            NotificationManager nm =
+                    (NotificationManager) activity.getSystemService(Context.NOTIFICATION_SERVICE);
+            return nm != null && nm.isNotificationPolicyAccessGranted();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** Open Settings > Do Not Disturb access. */
+    public void requestNotificationPolicyAccess() {
+        mainHandler.post(() -> {
+            try {
+                Intent intent = new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS);
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                activity.startActivity(intent);
+            } catch (Exception e) {
+                Log.e(TAG, "requestNotificationPolicyAccess failed", e);
+            }
+        });
+    }
+
+    /** Current interruption filter + notification policy as JSON. */
+    public String notificationPolicyJson() {
+        try {
+            NotificationManager nm =
+                    (NotificationManager) activity.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return secureError("notification manager unavailable");
+            int filter = nm.getCurrentInterruptionFilter();
+            NotificationManager.Policy p = nm.getNotificationPolicy();
+            JSONObject policy = new JSONObject();
+            if (p != null) {
+                policy.put("priorityCallers", p.priorityCallers);
+                policy.put("priorityCategories", p.priorityCategories);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    policy.put("priorityMessageCategories", p.priorityMessageCategories);
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    policy.put("priorityConversationCategories", p.priorityConversationCategories);
+                    policy.put("suppressedEffects", p.suppressedEffects);
+                }
+            }
+            return new JSONObject().put("ok", true).put("filter", filter)
+                    .put("policy", policy).toString();
+        } catch (Exception e) {
+            return secureError(e.getMessage());
+        }
+    }
+
+    /** Set the Do Not Disturb interruption filter. */
+    public void setInterruptionFilter(final int filter) {
+        mainHandler.post(() -> {
+            try {
+                NotificationManager nm =
+                        (NotificationManager) activity.getSystemService(Context.NOTIFICATION_SERVICE);
+                if (nm != null) nm.setInterruptionFilter(filter);
+            } catch (Exception e) {
+                Log.e(TAG, "setInterruptionFilter failed", e);
+            }
+        });
+    }
+
+    /** Update the Do Not Disturb policy from JSON. */
+    public void setNotificationPolicy(final String json) {
+        mainHandler.post(() -> {
+            try {
+                JSONObject o = new JSONObject(json == null ? "{}" : json);
+                int callers = o.optInt("priorityCallers",
+                        NotificationManager.Policy.PRIORITY_CALLERS_ALL);
+                int cats = o.optInt("priorityCategories", 0);
+                NotificationManager.Policy p;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    p = new NotificationManager.Policy(callers, cats,
+                            o.optInt("priorityMessageCategories", 0));
+                } else {
+                    p = new NotificationManager.Policy(callers, cats);
+                }
+                NotificationManager nm =
+                        (NotificationManager) activity.getSystemService(Context.NOTIFICATION_SERVICE);
+                if (nm != null) nm.setNotificationPolicy(p);
+            } catch (Exception e) {
+                Log.e(TAG, "setNotificationPolicy failed", e);
+            }
+        });
+    }
+
+    /** True when exact alarms are permitted (API 31+; always true before). */
+    public boolean canScheduleExactAlarms() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                AlarmManager am = (AlarmManager) activity.getSystemService(Context.ALARM_SERVICE);
+                return am != null && am.canScheduleExactAlarms();
+            }
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** Open Settings > Alarms & reminders for this app (API 31+). */
+    public void requestExactAlarmAccess() {
+        mainHandler.post(() -> {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    Intent intent = new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM);
+                    intent.setData(Uri.parse("package:" + activity.getPackageName()));
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    activity.startActivity(intent);
+                }
+            } catch (Exception e) {
+                Log.e(TAG, "requestExactAlarmAccess failed", e);
+            }
+        });
+    }
+
+    private void emitExactAlarmState() {
+        try {
+            emitEvent("common:exactAlarm",
+                    "{\"canScheduleExactAlarms\":"
+                            + (canScheduleExactAlarms() ? "true" : "false") + "}");
+        } catch (Exception ignored) {
+        }
     }
 }

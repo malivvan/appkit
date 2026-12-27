@@ -365,6 +365,112 @@ func androidParseOkError(s string) error {
 	return nil
 }
 
+// --- Special access & runtime capabilities ----------------------------------
+
+// RequestAccessibility opens Settings > Accessibility so the user can enable
+// the appkit accessibility service.
+func (androidManager) RequestAccessibility() {
+	androidBridgeVoid("openAccessibilitySettings")
+}
+
+// HasUsageAccess reports whether the app has Usage Access (PACKAGE_USAGE_STATS).
+func (androidManager) HasUsageAccess() bool { return androidBridgeBool("hasUsageAccess") }
+
+// RequestUsageAccess opens Settings > Usage access.
+func (androidManager) RequestUsageAccess() { androidBridgeVoid("requestUsageAccess") }
+
+// UsageStatsJSON queries usage stats for a range JSON:
+// {"begin":ms,"end":ms,"interval":"daily|weekly|monthly|yearly|best"}.
+func (androidManager) UsageStatsJSON(rangeJSON string) string {
+	s, _ := androidBridgeStringString("usageStatsJson", rangeJSON)
+	return s
+}
+
+// UsageEventsJSON queries usage events for a range JSON: {"begin":ms,"end":ms}.
+func (androidManager) UsageEventsJSON(rangeJSON string) string {
+	s, _ := androidBridgeStringString("usageEventsJson", rangeJSON)
+	return s
+}
+
+// HasAllFilesAccess reports whether the app has All Files Access
+// (MANAGE_EXTERNAL_STORAGE).
+func (androidManager) HasAllFilesAccess() bool { return androidBridgeBool("hasAllFilesAccess") }
+
+// RequestAllFilesAccess opens the system All files access settings screen.
+func (androidManager) RequestAllFilesAccess() { androidBridgeVoid("requestAllFilesAccess") }
+
+// CanInstallUnknownApps reports whether the app may install unknown apps.
+func (androidManager) CanInstallUnknownApps() bool {
+	return androidBridgeBool("canInstallUnknownApps")
+}
+
+// RequestInstallUnknownApps opens Settings > Install unknown apps.
+func (androidManager) RequestInstallUnknownApps() { androidBridgeVoid("requestInstallUnknownApps") }
+
+// InstallAPK presents the system installer for the APK at apkPath.
+func (androidManager) InstallAPK(apkPath string) {
+	androidBridgeVoidString("installApk", apkPath)
+}
+
+// CanWriteSettings reports whether the app has WRITE_SETTINGS access.
+func (androidManager) CanWriteSettings() bool { return androidBridgeBool("canWriteSettings") }
+
+// RequestWriteSettings opens Settings > Modify system settings.
+func (androidManager) RequestWriteSettings() { androidBridgeVoid("requestWriteSettings") }
+
+// SystemSettingGet reads a system setting. namespace is "system", "secure" or
+// "global". Returns a JSON envelope {"ok":bool,"value":"..."}.
+func (androidManager) SystemSettingGet(namespace, key string) string {
+	payload, _ := json.Marshal(map[string]string{"namespace": namespace, "key": key})
+	s, _ := androidBridgeStringString("systemSettingGet", string(payload))
+	return s
+}
+
+// SystemSettingSet writes a system setting. namespace is "system", "secure" or
+// "global". Returns a JSON envelope {"ok":bool}.
+func (androidManager) SystemSettingSet(namespace, key, value string) string {
+	payload, _ := json.Marshal(map[string]string{"namespace": namespace, "key": key, "value": value})
+	s, _ := androidBridgeStringString("systemSettingSet", string(payload))
+	return s
+}
+
+// HasNotificationPolicyAccess reports whether the app can read/modify Do Not
+// Disturb.
+func (androidManager) HasNotificationPolicyAccess() bool {
+	return androidBridgeBool("hasNotificationPolicyAccess")
+}
+
+// RequestNotificationPolicyAccess opens Settings > Do Not Disturb access.
+func (androidManager) RequestNotificationPolicyAccess() {
+	androidBridgeVoid("requestNotificationPolicyAccess")
+}
+
+// NotificationPolicyJSON returns the current interruption filter and policy.
+func (androidManager) NotificationPolicyJSON() string {
+	s, _ := androidBridgeString("notificationPolicyJson")
+	return s
+}
+
+// SetInterruptionFilter sets the Do Not Disturb interruption filter.
+func (androidManager) SetInterruptionFilter(filter int) {
+	androidBridgeVoidInt("setInterruptionFilter", filter)
+}
+
+// SetNotificationPolicy updates the Do Not Disturb policy from JSON.
+func (androidManager) SetNotificationPolicy(jsonPayload string) {
+	androidBridgeVoidString("setNotificationPolicy", jsonPayload)
+}
+
+// CanScheduleExactAlarms reports whether exact alarms are permitted (API 31+).
+func (androidManager) CanScheduleExactAlarms() bool {
+	return androidBridgeBool("canScheduleExactAlarms")
+}
+
+// RequestExactAlarmAccess opens Settings > Alarms & reminders.
+func (androidManager) RequestExactAlarmAccess() {
+	androidBridgeVoid("requestExactAlarmAccess")
+}
+
 // This file maps the Android OS lifecycle and system signals (battery, network,
 // theme, screen lock, low memory) to typed appkit application events. The
 // Android system-event receivers in MainActivity deliver them through the JNI
