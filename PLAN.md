@@ -1,10 +1,82 @@
 # PLAN — Performance optimization for appkit
 
-> Status: plan only. No code is changed by this document.
-> Audience: a Reasonix agent (deepseek-flash) that will implement the work in
-> later turns. Every section names concrete files, functions, measurements and
-> acceptance criteria so the work can be executed without re-deriving the
-> architecture.
+> Status: implemented. Phases 0–6 are in the tree; implementation notes and the
+> deliberate deviations are recorded in §0.1.
+> Audience: a Reasonix agent (deepseek-flash) maintaining the work. Every
+> section names concrete files, functions, measurements and acceptance criteria.
+
+## 0.1 Progress tracker & implementation notes
+
+- [x] Phase 0 — Measurement (benchmarks, startup/memory procedures)
+- [x] Phase 1 — Per-call overhead (payload-appropriate transport)
+- [x] Phase 2 — Minimize round-trips (batch, combine, push) + asset paths
+- [x] Phase 3 — Startup (defer engine init, defer icon/tray work)
+- [x] Phase 4 — Memory (lifecycle policy, WebKitGTK caps, Android renderer)
+- [x] Phase 5 — Rendering (GPU profile, Android acceleration)
+- [x] Phase 6 — Verification (bench smoke in `make bench`/CI, docs, demo check)
+
+Implementation notes and deliberate deviations:
+
+- **Phase 0 — measurement.** `bind_bench_test.go` adds headless Go benchmarks
+  (`WrapBindingCall`, `CallBindingReplyScript`, `WorkQueueDrain`,
+  `ReplyQueueBatch`, `ContentServe`), `TestReplyQueueCoalescesInOrder`,
+  `TestReplyScriptEmbedsRawJSON`, and the Node-driven `TestBridgeJSMicroBench`.
+  `make bench` runs `go test -short -run '^$' -bench . -benchtime=1x .`; CI
+  runs it as a smoke step. `bench/STARTUP.md` records the baseline numbers and
+  the manual startup-breakdown procedure; `bench/MEMORY.md` documents the
+  memory-soak procedure and the current platform configuration.
+- **Phase 1 — encode path.** `replyScript` now embeds the marshaled JSON (or
+  `jsonQuote(error)`) as a raw JS expression and `onReply` no longer calls
+  `JSON.parse`; in-repo JS test harnesses were updated to the raw-value
+  contract. The raw `ArrayBuffer` binary-return path remains deferred (§12.3)
+  and large `[]byte` returns are documented as unsuitable for JSON bindings.
+  README documents the payload/batching/push guidance.
+- **Phase 2 — round-trips & assets.** `replyQueue` + a single per-view reply
+  loop (`resolve` shared in `bind_bridge.go`, `evalReplyBatch` in each engine)
+  coalesce bursts into one script evaluation while preserving FIFO order; each
+  engine's `Eval` is still invoked in its safe context (dispatched to the UI
+  loop on Unix/macOS/Windows, directly from the loop goroutine on Android as
+  before). Linux/BSD scheme responses use `lib_unix_pin.go` (`runtime.Pinner` +
+  a GLib destroy callback) to hand response bytes to `g_memory_input_stream_new_from_data`
+  without the old `g_memdup` copy. Android's `AppkitPathHandler` reuses an
+  immutable static header map and only copies it when CSP is present. The demo
+  polling audit found no Go-state polling (only explicit test timeouts), so
+  only the docs guidance changed.
+- **Phase 3 — startup.** `App.begin` only creates the runtime scope;
+  `appRuntime.ensureEngine` runs `ensureInit` from `start` (first `Show`/`Wait`)
+  and from `Backend()`, so `Copy`/`Paste`/`Notify`/`Open`/`Reveal` no longer
+  dlopen the WebView stack. `Quit` wakes the UI loop only while `Wait` is
+  pumping. Icon installation and tray-icon scaling moved to `startIcons`, a
+  background goroutine after the first view is wired, with the native
+  `setAppIcon` call dispatched to the view's UI loop; `Wait` waits for the tray
+  icon via `trayIconForWait` (or scales synchronously for `Wait` without
+  `Show`). The `View.Hidden`/hidden-then-show flag is deferred as allowed by
+  §12.3; README documents hiding right after `Show` and showing in `Ready`.
+- **Phase 4 — memory.** WebKitGTK sets `WEBKIT_CACHE_MODEL_DOCUMENT_VIEWER` on
+  the web context and applies `WebKitMemoryPressureSettings` (512 MB limit,
+  0.5 kill threshold, Dlsym-gated for WebKitGTK ≥ 2.34) before the first web
+  view. Android sets `android:hardwareAccelerated="true"`,
+  `WebSettings.setRenderPriority(HIGH)`, `setRendererPriorityPolicy(
+  RENDERER_PRIORITY_BOUND, true)` (API 26+) and handles `onRenderProcessGone`
+  by recreating the activity. WebView2 suspend/resume is deferred (§12.3) and
+  CSS audit found no compositor-layer triggers in the demo. README documents
+  the window lifecycle policy.
+- **Phase 5 — rendering.** `app_unix.go` adds `applyGPUProfile` /
+  `configureGPUEnv` / `detectGPU` (called from Unix `ensureInit` before any
+  library load): NVIDIA detection (or `APPKIT_GPU_PROFILE`) sets only
+  `__NV_DISABLE_EXPLICIT_SYNC=1`; the blanket `WEBKIT_DISABLE_DMABUF_RENDERER`
+  / `WEBKIT_DISABLE_COMPOSITING_MODE` workarounds are never set by appkit.
+  Unit tests cover auto-detection, overrides, existing-value preservation and
+  the no-blanket-workaround rule. README documents the composite-collapse
+  diagnostic and GPU profile.
+- **Phase 6 — verification.** `make bench` + CI smoke step, README/AGENTS
+  updates, demo self-test `bridge burst (perf smoke)` step, and the
+  `bench/` procedure docs. `TestGenerateIncludesSecurityHooks` additionally
+  asserts the Android manifest hardware acceleration, render priority/renderer
+  priority policy/`onRenderProcessGone`, and `BASE_HEADERS`.
+- **Still deferred:** raw `ArrayBuffer` binary returns, a streaming channel
+  primitive, `View`-level hidden-until-ready, WebView2 suspend/resume, static
+  asset caching outside HTML templates, and hard nanosecond CI thresholds.
 
 ## 0. What this document is, and what it is not
 

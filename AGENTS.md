@@ -55,7 +55,8 @@ the contract: follow it unless a change explicitly and deliberately rewrites it.
 
 - `app_core.go` - `App` config + lazily-created runtime scope, `Wait`/`Quit`,
   `Notify`/`Copy`/`Paste`/`Backend`/`Open`/`Reveal`, view registry, URL-scheme
-  allow-list. The `appkit` package doc lives here.
+  allow-list. The engine initializes lazily on the first `Show` and icon/tray
+  preparation runs asynchronously. The `appkit` package doc lives here.
 - `app_autostart.go` - `Autostart` API and its shared label/slug/atomic-write
   helpers.
 - `app_instance.go` + `app_instance_unix.go` - single-instance mode: the
@@ -75,16 +76,19 @@ the contract: follow it unless a change explicitly and deliberately rewrites it.
 - `bind_core.go` - binding model, reflection wrapper, batch planning, declared
   argument scopes (`RegisterScope`) with path/URL capability glob matching,
   serial call queue, `webview.Bind`.
-- `bind_bridge.go` - the generated JS bridge (init/bind/unbind scripts, JSON
-  helpers). `//go:build !js`.
+- `bind_bridge.go` - the generated JS bridge (init/bind/unbind scripts, raw-JSON
+  reply embedding, per-view reply coalescing loop). `//go:build !js`.
 - `bind_events.go` - the page-side pub/sub bridge and `View.On`/`Off`/`Emit`.
 - `view_core.go` - `View`/window API: declarative `View`, `App.Show`, `State`,
   `View.Dialog`, the CSS drag-region tracker, and the shared `webview` handle
   methods.
 - `lib_darwin.go` / `lib_unix.go` / `lib_windows.go` / `lib_android.go` - the
   per-platform engine: every direct platform-API call (WKWebView via objc,
-  WebKitGTK via GTK, WebView2 + Win32/COM including the architecture-specific
-  `putBounds` FFI shim, Android system WebView via JNI).
+  WebKitGTK via GTK including pinned zero-copy scheme responses and the
+  document-viewer cache model / memory-pressure settings, WebView2 + Win32/COM
+  including the architecture-specific `putBounds` FFI shim, Android system
+  WebView via JNI). `lib_unix_pin.go` owns the pinned scheme buffer registry;
+  `app_unix.go` owns the NVIDIA GPU env profile.
   **No engine-independent code belongs here.**
 - `lib_android.go` (`android && cgo`) / `lib_android_nocgo.go` (`android && !cgo`) -
   the Android engine and its no-cgo tooling stubs (JNI bridge, `webview` over the
@@ -111,6 +115,8 @@ the contract: follow it unless a change explicitly and deliberately rewrites it.
   `xvfb-run -a`); on Android desktop-only sections hide themselves and the UI
   adapts to touch/safe areas.
 - `tray/`, `notify/`, `dialog/` - companion packages, each with its own `demo/`.
+- `bench/` - manual startup-breakdown and memory-soak measurement procedures
+  plus the recorded Go IPC benchmark baseline.
 
 ## Design decisions & boundaries
 
@@ -169,6 +175,14 @@ the contract: follow it unless a change explicitly and deliberately rewrites it.
   and the per-view bridge session token. CSP is separate and enabled by setting
   `Security.CSP`. Argument scopes are declared via `RegisterScope`, never
   inferred by reflection.
+- **Performance guardrails.** Keep the engine load out of `App.begin` (it runs
+  on the first `Show`); keep icon/tray work off the startup path; keep replies
+  as raw JSON expressions coalesced per view (no JSON-array-of-numbers for
+  binary, no double encode); never set blanket CPU-compositing workarounds
+  (`WEBKIT_DISABLE_DMABUF_RENDERER` / `WEBKIT_DISABLE_COMPOSITING_MODE`) - only
+  the narrow NVIDIA flag; keep WebKitGTK's document-viewer cache model and
+  memory-pressure limit; keep Android hardware acceleration, render priority
+  and `onRenderProcessGone`. Run `make bench` when touching the bridge.
 
 ## Platform backends
 
@@ -217,11 +231,11 @@ the contract: follow it unless a change explicitly and deliberately rewrites it.
 
 - GUI tests: short, self-skipping when no display/engine is available, `-short`
   skippable. Linux: `xvfb-run -a go test ./...`.
-- `demo --selftest` covers bridge echo, all binding forms, events round trip,
-  clipboard, autostart, drag regions, stable ids, cross-origin isolation
-  (SharedArrayBuffer), maximize toggle; on Android it skips desktop-only checks
-  and exercises the Mobile/Android bridge section. Extend it when adding
-  user-visible features.
+- `demo --selftest` covers bridge echo, a bridge-burst performance smoke check,
+  all binding forms, events round trip, clipboard, autostart, drag regions,
+  stable ids, cross-origin isolation (SharedArrayBuffer), maximize toggle; on
+  Android it skips desktop-only checks and exercises the Mobile/Android bridge
+  section. Extend it when adding user-visible features.
 - Serving `App.FS` HTML must escape `View` data (guarded by
   `TestServeAppFSRendersHTMLTemplates`).
 
@@ -233,6 +247,7 @@ go vet ./...                                 # and GOOS=darwin / GOOS=windows
 golangci-lint run ./...                      # 0 issues; also GOOS=darwin/windows
 go test -race ./...                          # linux
 go test -run 'Script|Bridge' -count=1 .      # JS bridge behaviour
+make bench                                   # headless IPC benchmark smoke
 make check-imports                           # no net/http or crypto/tls imports
 make cross cross-bsd                         # full build matrix
 make cross-android                           # Android tooling path (CGO_ENABLED=0)

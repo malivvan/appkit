@@ -46,6 +46,7 @@ This README is the guide to the concepts and the build tooling.
   - [Threading](#threading)
 - [Security](#security)
 - [Window chrome and runtime state](#window-chrome-and-runtime-state)
+- [Performance](#performance)
 - [Desktop services](#desktop-services)
 - [Android](#android)
   - [Android Go API](#android-go-api)
@@ -397,6 +398,20 @@ Semantics worth knowing:
 - **No generic dispatch.** Only explicitly bound names are reachable from the
   page; there is no `invoke(method)` escape hatch.
 
+**Payloads and batching.** Each page→Go call is JSON over the engine's native
+message channel. Small request/response calls are fast; these habits keep them
+that way:
+
+- Combine related reads into one bound function that returns a struct/slice
+  instead of several sequential `await` round-trips.
+- Keep individual payloads small (well under ~100 KB). Avoid returning large
+  `[]byte` blobs through JSON: Go marshals a byte slice as a JSON array of
+  numbers.
+- Push state changes from Go with [events](#events) instead of polling a
+  binding with `setInterval`; events wake the page only on change.
+- Bursts of Go→page replies are coalesced into one script evaluation per view,
+  and replies carry raw JSON (no extra encode/decode round trip).
+
 ### Events
 
 Every view has a two-way pub/sub bridge. On the Go side:
@@ -428,6 +443,9 @@ handlers receive decoded JavaScript values; the payload is delivered to every
 listener on both sides exactly once. Handlers run on the goroutine that emitted
 (Go `Emit`) or received (page `events.emit`) the event; subscription APIs are
 goroutine-safe. The page→Go bridge name `__appkit_event__` is reserved.
+
+Prefer events over polling: emit from Go when state changes instead of calling
+a bound getter from `setInterval`, which wakes both sides on every interval.
 
 ### Threading
 
@@ -554,6 +572,66 @@ background goroutines, `View.Window` is always the safe way to run UI work.
 when taking focus back without stealing keystrokes. `View.FirstMouse` opts into
 first-click passthrough on an unfocused window (opt in deliberately - the
 default protects destructive UI from stray activation clicks).
+
+### Window lifecycle and memory
+
+Resident WebView count - not idle time - drives memory. Each WKWebView is a
+separate WebContent process, WebView2 has a per-window GPU/renderer cost, and
+hiding a window returns nothing; destroying it reclaims its memory. Pick a
+policy per window type:
+
+| Window type | Policy |
+|---|---|
+| Frequently used (main) | Keep resident; `Hide()` / `Show()` to toggle. |
+| Infrequently used (settings, dialogs) | `Close()` to destroy the WebView when done and recreate on next open. |
+| Must reopen instantly | `Hide()` and pause page timers/animations. |
+| Sub-views | Use an SPA route inside one window (one WebView total). |
+
+Also keep compositor layers bounded: avoid `backdrop-filter` on root elements
+and don't leave per-element `will-change` / `translateZ(0)` on long-lived
+elements. On Linux, WebKitGTK uses the document-viewer cache model and a 512 MB
+web-process memory-pressure limit in appkit.
+
+## Performance
+
+appkit inherits the structural WebView wins: the OS engine is used directly,
+nothing is bundled, and desktop builds use no cgo. The runtime keeps overhead
+off the WebView path:
+
+- **Startup.** The engine stack loads lazily on the first `App.Show`; simple
+  services (`Copy`, `Paste`, `Notify`, `Open`, `Reveal`) do not initialize the
+  WebView engine. App-icon installation and tray-icon scaling run on a
+  background goroutine after the first view is wired instead of on the startup
+  path.
+- **IPC replies.** Binding results are embedded as raw JSON expressions (no
+  second JSON encode on Go, no `JSON.parse` on the page), and bursts of replies
+  are coalesced into one script evaluation per view.
+- **Assets.** Linux/BSD serve `app://` responses by handing pinned Go bytes
+  directly to WebKit's memory stream (no per-response body copy); the Android
+  asset loader reuses a static response-header map.
+- **Memory / lifecycle.** The [window lifecycle policy](#window-lifecycle-and-memory)
+  is explicit; on WebKitGTK appkit selects the document-viewer cache model and
+  a web-process memory-pressure limit so a runaway page is killed instead of
+  OOMing the host.
+- **Rendering.** Hardware-accelerated compositing is preserved: on NVIDIA
+  systems appkit sets the narrow `__NV_DISABLE_EXPLICIT_SYNC=1` workaround
+  (override with `APPKIT_GPU_PROFILE=auto|nvidia|amd|intel|none`) and never
+  disables the DMABuf renderer or compositing globally. On Android the app is
+  hardware-accelerated with a high render priority and a bound/waived renderer
+  priority policy, and recreates the activity on renderer loss.
+
+Measurement: `make bench` runs the headless Go IPC benchmarks (smoke mode in
+CI), `go test -run TestBridgeJSMicroBench -v .` runs the Node bridge
+micro-benchmark, and [`bench/STARTUP.md`](bench/STARTUP.md) and
+[`bench/MEMORY.md`](bench/MEMORY.md) document the manual startup-breakdown and
+memory-soak procedures. `./demo --selftest` includes a bridge-burst performance
+smoke check.
+
+Deliberately out of scope for now: raw `ArrayBuffer` binary return paths, a
+streaming channel primitive, a `View`-level hidden-until-ready flag (call
+`view.Hide()` immediately after `Show` and `view.Show()` in `View.Ready` until
+one exists), WebView2 suspend/resume, and caching static assets outside HTML
+templates.
 
 ## Desktop services
 
@@ -998,10 +1076,10 @@ cd cmd && go build -o ../appkit . && cd ..
 ./appkit --config demo/appkit.yml pack       # Android APK + desktop packages
 ```
 
-`./demo --selftest` covers bridge echo, all binding forms, events round trip,
-clipboard, autostart, drag regions, stable ids, the SharedArrayBuffer context,
-and the maximize toggle; on Android it skips desktop-only checks and exercises
-the Mobile/Android bridge section.
+`./demo --selftest` covers bridge echo, a bridge-burst performance smoke check,
+all binding forms, events round trip, clipboard, autostart, drag regions, stable
+ids, the SharedArrayBuffer context, and the maximize toggle; on Android it skips
+desktop-only checks and exercises the Mobile/Android bridge section.
 
 Testing:
 
@@ -1010,6 +1088,8 @@ go test ./...             # unit + GUI smoke tests (GUI tests self-skip headless
 go test -short ./...      # headless-only (skips GUI scenarios)
 xvfb-run -a go test ./... # Linux GUI tests under Xvfb
 go test -race ./...       # race detector
+make bench                # headless Go IPC benchmarks (smoke: -benchtime=1x)
+go test -run TestBridgeJSMicroBench -v .  # Node bridge micro-benchmark (needs node)
 ```
 
 Standalone subpackage demos live in `tray/demo`, `notify/demo`, and
@@ -1017,7 +1097,10 @@ Standalone subpackage demos live in `tray/demo`, `notify/demo`, and
 cross-build matrix, the Android tooling build, the `cmd` module checks, and the
 JS-parsing check (requires Node). Other useful targets: `make test-short`,
 `make cross`, `make cross-bsd`, `make cross-android`, `make demo-apk`,
-`make demo-pack`, `make cmd-build`, `make cmd-vet`, `make cmd-test`.
+`make demo-pack`, `make bench`, `make cmd-build`, `make cmd-vet`,
+`make cmd-test`. See [`bench/STARTUP.md`](bench/STARTUP.md) and
+[`bench/MEMORY.md`](bench/MEMORY.md) for the manual startup and memory
+procedures.
 
 CI runs gofmt + golangci-lint across darwin/linux/windows, import restrictions,
 the Android tooling build, the `cmd` module checks, unit tests with `-race`
@@ -1052,6 +1135,17 @@ lint, the full binary/packaging matrix, and publishes a GitHub release for
   `demo/platform_android.go`).
 - **Android toolchain issues** - run `appkit doctor` (or `doctor --fix --yes`);
   the managed SDK/NDK live in `~/.appkit/sdk`.
+- **Animations/transitions feel slow on Linux** - the compositor may be on the
+  CPU. Do not set `WEBKIT_DISABLE_DMABUF_RENDERER=1` or
+  `WEBKIT_DISABLE_COMPOSITING_MODE=1` as a blanket fix (they collapse the
+  composite phase); on NVIDIA appkit sets `__NV_DISABLE_EXPLICIT_SYNC=1`
+  automatically (force a profile with `APPKIT_GPU_PROFILE`). If only the
+  composite phase is slow while scroll/repaint are fine, suspect the compositor
+  rather than page JavaScript.
+- **Memory grows with open windows** - memory tracks the resident WebView count.
+  `Close()` cold windows instead of `Hide()`-ing them, prefer one window with
+  SPA routes, and avoid root-level `backdrop-filter` or permanent per-element
+  `will-change` / `translateZ(0)` layers.
 
 ## Contributing
 
