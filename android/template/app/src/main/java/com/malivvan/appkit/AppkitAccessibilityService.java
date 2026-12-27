@@ -344,6 +344,7 @@ public class AppkitAccessibilityService extends AccessibilityService {
                                 ByteArrayOutputStream baos = new ByteArrayOutputStream();
                                 bmp.compress(Bitmap.CompressFormat.PNG, 100, baos);
                                 bmp.recycle();
+                                result.getHardwareBuffer().close();
                                 String b64 = Base64.encodeToString(
                                         baos.toByteArray(), Base64.NO_WRAP);
                                 emit("common:screenshot", new JSONObject()
