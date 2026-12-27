@@ -21,7 +21,29 @@
 - [x] **C1+C2+C3+P1** — template cache, workQueue compaction, pin drain, icon bounds.
 - [x] **C4+C5+C6+C7** — update streaming, shortcut poll, macOS pools, version token.
 - [x] **S6/P2/P3/P4** — constant-time session compare + P2/P3/P4 doc notes.
-- [ ] **Final review** — verify, fix gaps, final commit.
+- [x] **Final review** — verify, fix gaps, final commit.
+
+### Review notes (implementation fixes vs. the plan text)
+
+- **S3** validation uses a traversal-focused check (reject path separators,
+  control chars, `..`, surrounding whitespace) rather than the plan's suggested
+  `^[A-Za-z0-9._ -]*$` regex — it blocks writing outside the output dir while
+  not rejecting existing display-ish package names.
+- **C3** drains the pinned-response registry only when the **last** unix webview
+  engine is destroyed (guarded by the engine registry), not on every view's
+  destroy, because pinned buffers are process-global and might still be
+  referenced by another live view.
+- **C5** uses `golang.org/x/sys/unix` `Poll` on the X connection fd plus a wake
+  pipe (event-driven) instead of a sleep loop; Linux still cross-builds.
+- **C6** wraps only macOS `menu` construction in an `NSAutoreleasePool` —
+  `shortcut_darwin.go` allocates no objc objects (pure Carbon C ABI).
+
+**Verification run (all pass):** `gofmt -l .`, `go vet ./...` (and darwin/windows
+for `menu/`+`shortcut/`), `go test -short ./...`, `go test -run 'Script|Bridge'
+-count=1 .`, `make bench`, `make check-imports`, `make cross cross-bsd`,
+`make cross-android`, `make cmd-build cmd-vet cmd-test`, `make update-build
+update-test`, `make fcm-build fcm-test`, and `go test -race` on `menu/`,
+`shortcut/`, `android/`, and `update/`.
 
 ---
 
