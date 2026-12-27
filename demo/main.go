@@ -1,8 +1,10 @@
-//go:build !android
+//go:build !android || cgo
 
-// Command demo is the appkit showcase: a real window with custom chrome that
-// exercises windows, bindings, events, dialogs, clipboard, tray, notifications
-// and autostart. Run with -selftest for an automated pass/fail.
+// Command demo is the appkit showcase: a real desktop window with custom
+// chrome and a fullscreen Android app over the same page. It exercises windows,
+// bindings, events, dialogs, clipboard, tray, notifications, autostart and the
+// Android native bridge. Run the desktop build with -selftest for an automated
+// pass/fail.
 package main
 
 import (
@@ -14,6 +16,7 @@ import (
 	"io/fs"
 	"log"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -68,11 +71,15 @@ func main() {
 		httpFn   = flag.Bool("http", false, "serve the window's app:// content over a temporary loopback HTTP server (App.HTTP); Linux/Windows opt in, macOS always does")
 		trayFn   = flag.Bool("tray", false, "add a tray menu (Show/Hide/Quit) to the windowed showcase")
 	)
-	flag.Parse()
+	// The Android host invokes main directly; its process arguments are not
+	// the desktop demo flags, so leave the defaults in place there.
+	if runtime.GOOS != "android" {
+		flag.Parse()
+	}
 
 	_ = debug
 
-	app := &appkit.App{Name: "appkit demo xx", Exit: true}
+	app := &appkit.App{Name: "Appkit Demo", Exit: true}
 
 	var w *appkit.View
 	if *trayFn && !*selftest {
@@ -138,124 +145,129 @@ func main() {
 	pairValue := "left"
 
 	var d *windowDemo
+	bindings := map[string]any{
+		"demoPlatform": runtime.GOOS,
+		"demoAdd":      func(a, b float64) float64 { return a + b },
+		"demoEcho":     func(s string) string { return s },
+		"demo.clock":   func() string { return time.Now().Format("15:04:05.000") },
+		"demo.mark":    func(s string) string { return "marked: " + s },
+		"demo.meta":    map[string]any{"app": "appkit demo", "ui": "app://app/index.html"},
+		"demo.pair": [2]any{
+			func() (string, error) { return pairValue, nil },
+			func(v string) error { pairValue = v; return nil },
+		},
+		"demo.theme":     [2]any{readTheme, writeTheme},
+		"demo.counter":   readCounter,
+		"demo.setp":      writeSetpoint,
+		"demo.setpState": readSetpoint,
+		"demoEmitGo": func(msg string) {
+			_ = d.w.Emit("demo:goEvent", "from Go: "+msg)
+		},
+		"demoCopyText": func(s string) error { return d.app.Copy([]byte(s)) },
+		"demoPaste": func() (string, error) {
+			b, err := d.app.Paste()
+			return string(b), err
+		},
+		"demoNotify": func() string {
+			if err := d.app.Notify("appkit demo", "Hello from the appkit demo window!"); err != nil {
+				return err.Error()
+			}
+			return ""
+		},
+		"demoAutostartState": func() autostartInfo {
+			a := d.app.Autostart()
+			return autostartInfo{
+				Enabled: a.Enabled(),
+				Backend: a.Backend(),
+				Path:    a.Path(),
+			}
+		},
+		"demoAutostartSet": func(on bool, args []string) error {
+			a := d.app.Autostart()
+			if on {
+				return a.Enable(args...)
+			}
+			return a.Disable()
+		},
+		"demoDialog": func(kind string) []string {
+			opts := dialog.Options{Title: "appkit demo"}
+			switch kind {
+			case "save":
+				opts.Type = dialog.TypeSave
+				opts.Filename = "demo.txt"
+			case "dir":
+				opts.Type = dialog.TypeDirectory
+			default:
+				opts.Type = dialog.TypeOpen
+			}
+			paths, _ := d.w.Dialog(opts)
+			return paths
+		},
+		"demoOpen": func(rawurl string) string {
+			if err := d.app.Open(rawurl); err != nil {
+				return err.Error()
+			}
+			return ""
+		},
+		"demoReveal": func() string {
+			exe, err := os.Executable()
+			if err != nil {
+				return err.Error()
+			}
+			if err := d.app.Reveal(exe); err != nil {
+				return err.Error()
+			}
+			return ""
+		},
+		"demoExit": func() {
+			close(d.close)
+			d.app.Quit()
+		},
+		"demoMinimize": func() {
+			w.Minimize()
+		},
+		"demoMaximize": func() bool {
+			target := !w.Maximized()
+			w.Unminimize()
+			if target {
+				w.Maximize()
+			} else {
+				w.Unmaximize()
+			}
+			for i := 0; i < 25 && w.Maximized() != target; i++ {
+				time.Sleep(10 * time.Millisecond)
+			}
+			return w.Maximized()
+		},
+		"demoReady": func() {
+			select {
+			case <-d.self.ready:
+			default:
+				close(d.self.ready)
+			}
+		},
+		"demoReport": func(reports []testReport) {
+			select {
+			case d.self.reports <- reports:
+			default:
+			}
+			select {
+			case <-d.self.done:
+			default:
+				close(d.self.done)
+			}
+			d.app.Quit()
+		},
+	}
+	for name, v := range platformBindings() {
+		bindings[name] = v
+	}
 	view := &appkit.View{
 		Debug:  true,
 		Frame:  *frame,
 		Width:  1000,
 		Height: 680,
-		Bind: map[string]any{
-			"demoAdd":    func(a, b float64) float64 { return a + b },
-			"demoEcho":   func(s string) string { return s },
-			"demo.clock": func() string { return time.Now().Format("15:04:05.000") },
-			"demo.mark":  func(s string) string { return "marked: " + s },
-			"demo.meta":  map[string]any{"app": "appkit demo", "ui": "app://app/index.html"},
-			"demo.pair": [2]any{
-				func() (string, error) { return pairValue, nil },
-				func(v string) error { pairValue = v; return nil },
-			},
-			"demo.theme":     [2]any{readTheme, writeTheme},
-			"demo.counter":   readCounter,
-			"demo.setp":      writeSetpoint,
-			"demo.setpState": readSetpoint,
-			"demoEmitGo": func(msg string) {
-				_ = d.w.Emit("demo:goEvent", "from Go: "+msg)
-			},
-			"demoCopyText": func(s string) error { return d.app.Copy([]byte(s)) },
-			"demoPaste": func() (string, error) {
-				b, err := d.app.Paste()
-				return string(b), err
-			},
-			"demoNotify": func() string {
-				if err := d.app.Notify("appkit demo", "Hello from the appkit demo window!"); err != nil {
-					return err.Error()
-				}
-				return ""
-			},
-			"demoAutostartState": func() autostartInfo {
-				a := d.app.Autostart()
-				return autostartInfo{
-					Enabled: a.Enabled(),
-					Backend: a.Backend(),
-					Path:    a.Path(),
-				}
-			},
-			"demoAutostartSet": func(on bool, args []string) error {
-				a := d.app.Autostart()
-				if on {
-					return a.Enable(args...)
-				}
-				return a.Disable()
-			},
-			"demoDialog": func(kind string) []string {
-				opts := dialog.Options{Title: "appkit demo"}
-				switch kind {
-				case "save":
-					opts.Type = dialog.TypeSave
-					opts.Filename = "demo.txt"
-				case "dir":
-					opts.Type = dialog.TypeDirectory
-				default:
-					opts.Type = dialog.TypeOpen
-				}
-				paths, _ := d.w.Dialog(opts)
-				return paths
-			},
-			"demoOpen": func(rawurl string) string {
-				if err := d.app.Open(rawurl); err != nil {
-					return err.Error()
-				}
-				return ""
-			},
-			"demoReveal": func() string {
-				exe, err := os.Executable()
-				if err != nil {
-					return err.Error()
-				}
-				if err := d.app.Reveal(exe); err != nil {
-					return err.Error()
-				}
-				return ""
-			},
-			"demoExit": func() {
-				close(d.close)
-				d.app.Quit()
-			},
-			"demoMinimize": func() {
-				w.Minimize()
-			},
-			"demoMaximize": func() bool {
-				target := !w.Maximized()
-				w.Unminimize()
-				if target {
-					w.Maximize()
-				} else {
-					w.Unmaximize()
-				}
-				for i := 0; i < 25 && w.Maximized() != target; i++ {
-					time.Sleep(10 * time.Millisecond)
-				}
-				return w.Maximized()
-			},
-			"demoReady": func() {
-				select {
-				case <-d.self.ready:
-				default:
-					close(d.self.ready)
-				}
-			},
-			"demoReport": func(reports []testReport) {
-				select {
-				case d.self.reports <- reports:
-				default:
-				}
-				select {
-				case <-d.self.done:
-				default:
-					close(d.self.done)
-				}
-				d.app.Quit()
-			},
-		},
+		Bind:   bindings,
 	}
 	d = &windowDemo{
 		w:     view,

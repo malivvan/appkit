@@ -72,6 +72,11 @@ func TestParsePackFormats(t *testing.T) {
 	if err != nil || len(got) != 2 || got[0] != "rpm" || got[1] != "apk" {
 		t.Errorf("config formats = %v, %v; want [rpm apk]", got, err)
 	}
+	cfg.Package.Formats = []string{"android", "deb"}
+	got, err = parsePackFormats("", cfg)
+	if err != nil || len(got) != 2 || got[0] != "android" || got[1] != "deb" {
+		t.Errorf("config formats with android = %v, %v; want [android deb]", got, err)
+	}
 	if _, err := parsePackFormats("bogus", cfg); err == nil {
 		t.Error("expected error for unknown format")
 	}

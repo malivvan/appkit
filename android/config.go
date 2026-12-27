@@ -252,7 +252,7 @@ func (c *Config) Validate() error {
 	}
 	for _, f := range c.Package.Formats {
 		if _, ok := CanonicalPackageFormat(f); !ok {
-			return fmt.Errorf("unknown package format %q (valid: deb, rpm, apk, ipk, arch, msi, darwin)", f)
+			return fmt.Errorf("unknown package format %q (valid: android, deb, rpm, apk, ipk, arch, msi, darwin)", f)
 		}
 	}
 	for _, a := range c.Package.Architectures {
@@ -264,9 +264,11 @@ func (c *Config) Validate() error {
 }
 
 // CanonicalPackageFormat maps a package format token or alias to its canonical
-// name: deb, rpm, apk, ipk, arch, msi, or darwin.
+// name: android, deb, rpm, apk, ipk, arch, msi, or darwin.
 func CanonicalPackageFormat(tok string) (string, bool) {
 	switch strings.ToLower(strings.TrimSpace(tok)) {
+	case "android":
+		return "android", true
 	case "deb":
 		return "deb", true
 	case "rpm":

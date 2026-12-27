@@ -258,18 +258,26 @@ typed Android events (`EventActivityCreated`, `EventActivityStarted`,
 The build/packaging CLI lives at `./cmd` as its own Go module
 (`github.com/malivvan/appkit/cmd`, with a `replace` to `..`), so its
 dependencies (nFPM, winres, ...) never leak into the appkit library module. It
-reads `appkit.yml`, searching upward from the current directory, so it can be
-run from the repository root or from `cmd/`:
+reads `appkit.yml`, searching upward from the current directory, or takes a
+global `--config` path. The repository's showcase app is `./demo`, which ships
+its own `demo/appkit.yml` (responsive desktop + Android UI, Android native
+bridge, and all packaging formats):
 
 ```sh
 cd cmd
 go build -o ../appkit .                 # or: go run . <command>
-go run . doctor --fix --yes             # install/inspect the Android toolchain
-go run . init                           # write appkit.yml (--scaffold for main.go+frontend)
-go run . perm add camera location       # or --preset remote_control
-go run . build                          # -> bin/<app>.apk
-go run . dev                            # build -> install -> launch -> logs -> watch
-go run . pack --format all              # Android APK + Linux/Windows/macOS packages
+cd ..
+
+./appkit --config demo/appkit.yml doctor --fix --yes   # ensure Android toolchain
+./appkit --config demo/appkit.yml build                # -> demo/bin/appkit-demo.apk
+./appkit --config demo/appkit.yml dev                  # build -> install -> launch -> logs -> watch
+./appkit --config demo/appkit.yml pack --format all    # Android APK + Linux/Windows/macOS packages
+
+./appkit init --scaffold                # new project: appkit.yml + main.go + frontend/
+./appkit perm add camera location       # or --preset remote_control
+
+make demo-apk                           # convenience wrapper for the demo build
+make demo-pack                          # all release packages for the demo
 ```
 
 Commands: `init`, `perm list|add|remove|preset`, `build`, `pack`, `run`, `dev`,
@@ -292,20 +300,26 @@ Everything appkit generates for Android lives in `~/.appkit` (override with
 `APPKIT_HOME`):
 
 ```
-~/.appkit/env                         shell environment (ANDROID_HOME, NDK, PATH)
-~/.appkit/sdk/                        managed Android SDK + NDK
-~/.appkit/projects/<project>-<hash>/  persistent Gradle/Java scaffold per project
+~/.appkit/env                                  shell environment (ANDROID_HOME, NDK, PATH)
+~/.appkit/sdk/                                 managed Android SDK + NDK
+~/.appkit/projects/<project>-<hash>/           persistent Gradle/Java scaffold per project
+~/.appkit/projects/<project>-<hash>/gradle-home/ per-project Gradle cache (GRADLE_USER_HOME)
 ```
 
-A project repository only carries `appkit.yml`, its Go sources and `frontend/`
-assets - never Java or Gradle files. The embedded Gradle/Java host template is
+A project repository only carries `appkit.yml`, its Go sources and web assets
+(for example `frontend/` or `demo/assets/`) - never Java or Gradle files. The embedded Gradle/Java host template is
 rendered into the project's scaffold under `~/.appkit/projects/`, and the
 scaffold is re-synced with the current `appkit.yml` and embedded template before
 every build/compile/assemble step, so config changes, template fixes and appkit
 updates always reach the next build. The scaffold persists between builds for
 incremental Gradle caches; only the APK is copied back into `build.output_dir`.
-`appkit clean` removes `bin/` (plus any legacy project-local `build/android`)
-and Gradle intermediates while keeping the scaffold sources.
+Gradle caching is enabled per project automatically: the Gradle wrapper,
+dependency caches and the local build cache (`org.gradle.caching=true`) live in
+the scaffold's `gradle-home/` directory, which appkit passes as
+`GRADLE_USER_HOME` (an explicitly set `GRADLE_USER_HOME` in your environment is
+still respected). `appkit clean` removes `bin/` (plus any legacy project-local
+`build/android`) and Gradle intermediates while keeping the scaffold sources
+and the per-project Gradle cache for fast rebuilds.
 
 Every command has built-in help (`appkit <command> --help`), a global `--config`
 flag, and shell completion via `appkit completion bash|zsh|fish|powershell`.
@@ -328,7 +342,10 @@ platforms. Formats are selected with `--format` (comma-separated):
 
 `--format linux` selects the five Linux formats; `--format all` selects Android
 plus all Linux, Windows and macOS targets. When `--format` is omitted the
-`package.formats` list from `appkit.yml` is used, falling back to `android`.
+`package.formats` list from `appkit.yml` is used (and may include `android`),
+falling back to `android`. The CI release workflow builds the demo's Android APK
+and every configured package format on tagged releases and attaches them to the
+GitHub release.
 
 Flags: `--backend gtk3|gtk4` (Linux runtime dependencies; default from config or
 `gtk4`), `--arch amd64,arm64` (Linux/Windows; default `package.architectures` or
@@ -382,12 +399,24 @@ px, generated at scaffold-sync time). When unset, appkit's built-in icon
 
 ## Demos & testing
 
+`./demo` is the single showcase app for every platform - desktop and Android -
+and carries `demo/appkit.yml` for the Android target and packaging. The same
+page is loaded on desktop (custom borderless chrome) and on Android (fullscreen,
+responsive touch layout with safe-area insets and a Mobile section wired to
+`appkit.Android.*`; desktop-only sections hide themselves).
+
 ```bash
-go run ./demo             # showcase window (custom chrome, all features)
+go run ./demo             # desktop showcase window (custom chrome, all features)
 go run ./demo -frame      # the same showcase with the OS window frame
 go run ./demo -http       # UI over loopback http://localhost (App.HTTP)
 go run ./demo -tray       # showcase + tray
-go run ./demo -selftest   # automated self test, exit 0/1
+go run ./demo -selftest   # automated desktop self test, exit 0/1
+
+# Android showcase + packages (needs the appkit toolchain)
+cd cmd && go build -o ../appkit . && cd ..
+./appkit --config demo/appkit.yml doctor --fix --yes
+./appkit --config demo/appkit.yml build        # -> demo/bin/appkit-demo.apk
+./appkit --config demo/appkit.yml pack         # Android APK + desktop packages
 ```
 
 ```bash

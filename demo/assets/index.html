@@ -2,7 +2,8 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1e293b">
   <title>appkit demo</title>
   <link rel="stylesheet" href="app.css">
 </head>
@@ -14,14 +15,17 @@
     close with the buttons on the right. Because the frame is rendered by the
     page itself the window looks (almost) identical on macOS, Windows and Linux -
     which is also what makes this app a stable UI-automation target. Run with
-    -frame for the ordinary OS-framed window instead.
+    -frame for the ordinary OS-framed window instead. On Android the same page
+    is fullscreen; the titlebar becomes a mobile header and the window buttons
+    are hidden.
   -->
   <header id="titlebar">
     <span class="tb-brand">appkit! <span class="tb-brand-dim">demo</span></span>
+    <span id="tbPlatform" class="tb-badge" hidden></span>
     <span class="tb-spacer"></span>
-    <button id="btnMinimize" class="tb-dot" title="Minimize window">&#x2013;</button>
-    <button id="btnMaximize" class="tb-dot" title="Maximize window">&#x25A1;</button>
-    <button id="btnClose" class="tb-dot tb-close" title="Close app">&#x2715;</button>
+    <button id="btnMinimize" class="tb-dot tb-window" title="Minimize window">&#x2013;</button>
+    <button id="btnMaximize" class="tb-dot tb-window" title="Maximize window">&#x25A1;</button>
+    <button id="btnClose" class="tb-dot tb-close tb-window" title="Close app">&#x2715;</button>
   </header>
 
   <div class="layout">
@@ -29,11 +33,12 @@
       <a class="nav-item" href="#overview" data-section="overview">Overview</a>
       <a class="nav-item" href="#bind" data-section="bind">Bind</a>
       <a class="nav-item" href="#events" data-section="events">Events</a>
-      <a class="nav-item" href="#clipboard" data-section="clipboard">Clipboard</a>
-      <a class="nav-item" href="#dialogs" data-section="dialogs">Dialogs</a>
-      <a class="nav-item" href="#notify" data-section="notify">Notify</a>
-      <a class="nav-item" href="#autostart" data-section="autostart">Autostart</a>
-      <a class="nav-item" href="#files" data-section="files">Open / Reveal</a>
+      <a class="nav-item" href="#clipboard" data-section="clipboard" data-desktop-only>Clipboard</a>
+      <a class="nav-item" href="#dialogs" data-section="dialogs" data-desktop-only>Dialogs</a>
+      <a class="nav-item" href="#notify" data-section="notify" data-desktop-only>Notify</a>
+      <a class="nav-item" href="#autostart" data-section="autostart" data-desktop-only>Autostart</a>
+      <a class="nav-item" href="#files" data-section="files" data-desktop-only>Open / Reveal</a>
+      <a class="nav-item" href="#mobile" data-section="mobile" id="navMobile" hidden>Mobile</a>
       <a class="nav-item" href="#selftest" data-section="selftest">Self test</a>
     </nav>
 
@@ -41,12 +46,14 @@
       <section id="section-overview" class="card">
         <h1>One demo app for the whole package</h1>
         <p class="muted">
-          This window shows every appkit feature behind a single, borderless,
-          cross-platform UI. Pick a section on the left - or read on.
+          This one app shows appkit's features behind a single, borderless,
+          cross-platform UI - on desktop and on Android. Pick a section from the
+          menu - or read on.
         </p>
         <ul class="muted">
-          <li>Custom chrome: this bar is drawn by the page and dragged with <code>-app-region</code>.</li>
-          <li>Under the hood: the page is the embedded UI served from <code>App.FS</code> at the uniform <code>app://</code> origin on every platform.</li>
+          <li>Desktop chrome: this bar is drawn by the page and dragged with <code>-app-region</code>.</li>
+          <li>Under the hood: the page is the embedded UI served from <code>App.FS</code> at the uniform <code>app://</code> origin on every platform (rewritten to <code>https://appkit.localhost/</code> on Android).</li>
+          <li>Android: the same page runs fullscreen in the system WebView with a responsive touch layout and a Mobile section wired to <code>appkit.Android.*</code>.</li>
         </ul>
       </section>
 
@@ -124,7 +131,7 @@
         </div>
       </section>
 
-      <section id="section-clipboard" class="card" hidden>
+      <section id="section-clipboard" class="card" data-desktop-only hidden>
         <h1>Clipboard - App.Copy / App.Paste</h1>
         <div class="row">
           <button id="clipCopy" class="secondary">copy a text</button>
@@ -133,7 +140,7 @@
         </div>
       </section>
 
-      <section id="section-dialogs" class="card" hidden>
+      <section id="section-dialogs" class="card" data-desktop-only hidden>
         <h1>Dialogs - native panels via the View</h1>
         <div class="row">
           <button id="dlgOpen" class="secondary">Open file…</button>
@@ -143,7 +150,7 @@
         </div>
       </section>
 
-      <section id="section-notify" class="card" hidden>
+      <section id="section-notify" class="card" data-desktop-only hidden>
         <h1>Notify - OS-level notification</h1>
         <div class="row">
           <button id="notifyGo" class="secondary">Send notification</button>
@@ -151,7 +158,7 @@
         </div>
       </section>
 
-      <section id="section-autostart" class="card" hidden>
+      <section id="section-autostart" class="card" data-desktop-only hidden>
         <h1>Autostart - launch at login (App.Autostart)</h1>
         <div class="row">
           <button id="auEnable" class="primary">Enable at login</button>
@@ -174,7 +181,7 @@
         </p>
       </section>
 
-      <section id="section-files" class="card" hidden>
+      <section id="section-files" class="card" data-desktop-only hidden>
         <h1>Open / Reveal - App.Open and App.Reveal</h1>
         <div class="row">
           <button id="openLink" class="secondary">Open a link</button>
@@ -184,12 +191,43 @@
         <p class="muted small">These launch external programs; the self test skips them.</p>
       </section>
 
+      <section id="section-mobile" class="card" hidden>
+        <h1>Mobile - Android native bridge</h1>
+        <p class="muted small">
+          Shown on Android builds. The same page runs fullscreen in the Android
+          system WebView; these controls call <code>appkit.Android.*</code> over
+          the JNI bridge and adapt the layout with safe-area insets.
+        </p>
+        <div class="row">
+          <button id="androidInfo" class="secondary">App info</button>
+          <span class="out" id="androidInfoResult">-</span>
+        </div>
+        <div class="row">
+          <button id="androidShare" class="primary">Share text…</button>
+          <button id="androidHaptic" class="secondary">Haptic</button>
+          <span class="out" id="androidActionResult">-</span>
+        </div>
+        <div class="row">
+          <button id="androidKeepAwake" class="secondary">Keep screen awake: off</button>
+          <button id="androidSafeArea" class="secondary">Read safe-area insets</button>
+          <span class="out" id="androidSafeAreaResult">-</span>
+        </div>
+        <div class="row">
+          <span class="muted small">Orientation:</span>
+          <button id="androidPortrait" class="secondary">Portrait</button>
+          <button id="androidLandscape" class="secondary">Landscape</button>
+          <button id="androidAuto" class="secondary">Auto</button>
+          <span class="out" id="androidOrientationResult">-</span>
+        </div>
+      </section>
+
       <section id="section-selftest" class="card">
         <h1>Self test (UI automation hook)</h1>
         <p class="muted small">
           Every control above has a stable <code>id</code>, and the page runs a
           scripted suite when loaded with <code>#selftest</code> - used by
-          <code>./demo --selftest</code> and useful for future end-to-end UI tests.
+          <code>./demo --selftest</code> on desktop and available from the
+          button everywhere - useful for future end-to-end UI tests.
         </p>
         <div class="row">
           <button id="runSelftest" class="primary">Run self test</button>

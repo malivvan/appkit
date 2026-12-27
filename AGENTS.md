@@ -102,9 +102,11 @@ the contract: follow it unless a change explicitly and deliberately rewrites it.
   and the packers (`pack_nfpm.go` for Linux deb/rpm/apk/ipk/arch via nFPM,
   `pack_msi.go` for Windows MSI via nFPM+winres, `pack_macos.go` for the macOS
   universal Mach-O + `.app` bundle).
-- `example/` - nested Go module example app.
-- `demo/` - showcase app with `--selftest` (drives a real view; headless via
-  `xvfb-run -a`).
+- `demo/` - the showcase app for desktop and Android, with its own `appkit.yml`
+  (Android target + packaging config, responsive mobile layout, Android native
+  bridge section). `--selftest` drives a real desktop view (headless via
+  `xvfb-run -a`); on Android desktop-only sections hide themselves and the UI
+  adapts to touch/safe areas.
 - `tray/`, `notify/`, `dialog/` - companion packages, each with its own `demo/`.
 
 ## Design decisions & boundaries
@@ -126,13 +128,21 @@ the contract: follow it unless a change explicitly and deliberately rewrites it.
   dependencies (nFPM, winres) never leak into the appkit library module; nothing
   in the library imports `cmd/`.
 - **Android scaffolding and toolchain live in `~/.appkit`.** Projects carry only
-  `appkit.yml`, Go sources and frontend assets - never Java or Gradle files. The
+  `appkit.yml`, Go sources and web assets (for example `demo/assets/`) - never
+  Java or Gradle files. The
   embedded template is rendered into `~/.appkit/projects/<project>-<hash>/`
   (override the root with `APPKIT_HOME`), keyed by the canonical project path,
   and kept there persistently for incremental builds. Every build step
   (generate/compile/assemble) re-syncs the scaffold from the current config and
   embedded template first, so settings and template changes are always applied.
   The managed SDK/NDK live in `~/.appkit/sdk` with shell env in `~/.appkit/env`.
+  Gradle caching is per project too: `gradle-home/` inside the scaffold is
+  passed as `GRADLE_USER_HOME` (unless the user already set it) and the template
+  enables `org.gradle.caching=true`, so the wrapper distribution, dependency
+  cache and build cache persist with the scaffold across clean/build cycles.
+  `demo/` is the single showcase target (desktop + Android + packaging); the CLI
+  points at `--config demo/appkit.yml`, and CI builds its Android APK and all
+  configured packages for tagged releases.
 - **Generated page scripts are statement-safe.** Every generated script is
   semicolon-terminated and scripts combined into one payload (the Android
   document-start runtime script) go through `joinScripts`. JavaScript's ASI
@@ -200,8 +210,9 @@ the contract: follow it unless a change explicitly and deliberately rewrites it.
   skippable. Linux: `xvfb-run -a go test ./...`.
 - `demo --selftest` covers bridge echo, all binding forms, events round trip,
   clipboard, autostart, drag regions, stable ids, cross-origin isolation
-  (SharedArrayBuffer), maximize toggle. Extend it when adding user-visible
-  features.
+  (SharedArrayBuffer), maximize toggle; on Android it skips desktop-only checks
+  and exercises the Mobile/Android bridge section. Extend it when adding
+  user-visible features.
 - Serving `App.FS` HTML must escape `View` data (guarded by
   `TestServeAppFSRendersHTMLTemplates`).
 

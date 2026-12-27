@@ -17,3 +17,9 @@
 }
 -keepattributes Signature,InnerClasses,EnclosingMethod,*Annotation*
 
+# androidx.security:security-crypto (Tink) references optional compile-time
+# annotations that are not packaged on Android; silence R8 so release builds
+# with minification enabled succeed.
+-dontwarn javax.annotation.Nullable
+-dontwarn javax.annotation.concurrent.GuardedBy
+

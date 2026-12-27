@@ -108,6 +108,21 @@ func TestGenerateRendersTemplate(t *testing.T) {
 	if !strings.HasPrefix(proj.Dir, filepath.Join(appkitHome, "projects")+string(filepath.Separator)) {
 		t.Errorf("scaffold dir = %q, want under %q", proj.Dir, filepath.Join(appkitHome, "projects"))
 	}
+	// Gradle caching is per project: GRADLE_USER_HOME lives inside the
+	// persistent scaffold and Gradle's local build cache is enabled.
+	if proj.GradleHome != filepath.Join(proj.Dir, "gradle-home") {
+		t.Errorf("GradleHome = %q, want under scaffold", proj.GradleHome)
+	}
+	if info, err := os.Stat(proj.GradleHome); err != nil || !info.IsDir() {
+		t.Errorf("per-project Gradle home not created: %v", err)
+	}
+	gradleProps, err := os.ReadFile(filepath.Join(proj.Dir, "gradle.properties"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(gradleProps), "org.gradle.caching=true") {
+		t.Errorf("gradle.properties does not enable the build cache:\n%s", gradleProps)
+	}
 	if _, err := os.Stat(filepath.Join(root, "build", "android")); !os.IsNotExist(err) {
 		t.Errorf("project should not carry a build/android tree: %v", err)
 	}
@@ -232,6 +247,55 @@ func TestBuildGoDirAndMergeEnv(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("mergeEnv missing keystore env: %v", env)
+	}
+}
+
+func TestGradleEnvUsesPerProjectHome(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "gradle-home")
+	env := gradleEnv([]string{"PATH=/bin"}, home)
+	want := "GRADLE_USER_HOME=" + home
+	found := false
+	for _, e := range env {
+		if e == want {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("gradleEnv missing %q: %v", want, env)
+	}
+	// An explicit GRADLE_USER_HOME from the caller/environment wins.
+	custom := []string{"PATH=/bin", "GRADLE_USER_HOME=/custom/gradle"}
+	got := gradleEnv(custom, home)
+	for _, e := range got {
+		if strings.HasPrefix(e, "GRADLE_USER_HOME=") && e != "GRADLE_USER_HOME=/custom/gradle" {
+			t.Errorf("gradleEnv overrode explicit GRADLE_USER_HOME: %v", got)
+		}
+	}
+	if len(got) != len(custom) {
+		t.Errorf("gradleEnv appended to explicit env: %v", got)
+	}
+}
+
+func TestEnvDefaultFillsOnlyUnsetOrEmpty(t *testing.T) {
+	env := envDefault([]string{"PATH=/bin"}, "ANDROID_HOME", "/managed/sdk")
+	found := false
+	for _, e := range env {
+		if e == "ANDROID_HOME=/managed/sdk" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("envDefault missing value: %v", env)
+	}
+	// An existing empty entry (CI job env) is replaced.
+	env = envDefault([]string{"PATH=/bin", "ANDROID_HOME="}, "ANDROID_HOME", "/managed/sdk")
+	if got := env[len(env)-1]; got != "ANDROID_HOME=/managed/sdk" {
+		t.Errorf("envDefault did not replace empty value: %v", env)
+	}
+	// A caller-provided value wins and is not duplicated.
+	env = envDefault([]string{"ANDROID_HOME=/custom/sdk"}, "ANDROID_HOME", "/managed/sdk")
+	if len(env) != 1 || env[0] != "ANDROID_HOME=/custom/sdk" {
+		t.Errorf("envDefault overrode explicit value: %v", env)
 	}
 }
 
@@ -524,6 +588,7 @@ func TestCleanKeepsScaffoldSources(t *testing.T) {
 	for _, rel := range []string{
 		filepath.Join("app", "build", "outputs", "x.apk"),
 		filepath.Join(".gradle", "cache", "x"),
+		filepath.Join("gradle-home", "caches", "x"),
 	} {
 		p := filepath.Join(proj.Dir, rel)
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -545,6 +610,10 @@ func TestCleanKeepsScaffoldSources(t *testing.T) {
 		if _, err := os.Stat(p); err != nil {
 			t.Errorf("Clean removed scaffold source %s: %v", p, err)
 		}
+	}
+	// The per-project Gradle cache is kept across clean/build cycles.
+	if _, err := os.Stat(filepath.Join(proj.GradleHome, "caches", "x")); err != nil {
+		t.Errorf("Clean removed the per-project Gradle cache: %v", err)
 	}
 }
 

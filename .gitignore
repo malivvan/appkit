@@ -22,7 +22,6 @@ appkit.apk
 *.apk
 build/android/
 bin/
-example/example
 .appkit/
 # Reasonix agent scratch
 .reasonix/

@@ -188,9 +188,12 @@ func TestPackageDefaultsAndValidation(t *testing.T) {
 
 	ok := Default()
 	ok.Package.Backend = ""
-	ok.Package.Formats = []string{"deb", "msi", "macos", "archlinux"}
+	ok.Package.Formats = []string{"android", "deb", "msi", "macos", "archlinux"}
 	if err := ok.Validate(); err != nil {
 		t.Errorf("expected valid formats to pass: %v", err)
+	}
+	if got, ok := CanonicalPackageFormat("android"); !ok || got != "android" {
+		t.Errorf("CanonicalPackageFormat(android) = %q, %v", got, ok)
 	}
 
 	bad = Default()

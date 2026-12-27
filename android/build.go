@@ -29,6 +29,7 @@ type Project struct {
 	Manifest   string
 	AppGradle  string
 	StringsXML string
+	GradleHome string // scaffold/gradle-home (per-project GRADLE_USER_HOME)
 }
 
 const templateManifestName = ".appkit-template.json"
@@ -130,6 +131,13 @@ func generate(cfg *Config, rootDir string) (*Project, error) {
 		Manifest:   filepath.Join(projDir, "app", "src", "main", "AndroidManifest.xml"),
 		AppGradle:  filepath.Join(projDir, "app", "build.gradle"),
 		StringsXML: filepath.Join(projDir, "app", "src", "main", "res", "values", "strings.xml"),
+		GradleHome: filepath.Join(projDir, "gradle-home"),
+	}
+	// Create the per-project Gradle user home eagerly (like the rest of the
+	// scaffold) so wrapper distributions, dependency caches and the local build
+	// cache live alongside the project scaffold and survive clean/build cycles.
+	if err := os.MkdirAll(proj.GradleHome, 0o755); err != nil {
+		return nil, err
 	}
 
 	permXML, err := appkit.AndroidPermissionUseXML(cfg.Permissions)
@@ -580,11 +588,19 @@ func assemble(cfg *Config, rootDir string, production bool) (string, error) {
 		outRel = filepath.Join("app", "build", "outputs", "apk", "release", "app-release.apk")
 	}
 
+	env := mergeEnv(os.Environ(), cfg)
+	env = gradleEnv(env, proj.GradleHome)
+	if sdk, err := FindSDK(); err == nil {
+		// Gradle needs the SDK location even when the shell environment does not
+		// export ANDROID_HOME (for example CI uses the appkit-managed SDK).
+		env = envDefault(env, "ANDROID_HOME", sdk)
+		env = envDefault(env, "ANDROID_SDK_ROOT", sdk)
+	}
 	cmd := exec.Command("./gradlew", task)
 	cmd.Dir = projDir
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	cmd.Env = mergeEnv(os.Environ(), cfg)
+	cmd.Env = env
 	if err := cmd.Run(); err != nil {
 		return "", fmt.Errorf("gradle %s failed: %w", task, err)
 	}
@@ -616,6 +632,40 @@ func mergeEnv(base []string, cfg *Config) []string {
 		}
 	}
 	return env
+}
+
+// gradleEnv returns base with GRADLE_USER_HOME pointed at the project's
+// persistent Gradle home (the per-project scaffold/gradle-home directory), so
+// the wrapper distribution, dependency cache and local build cache are kept
+// per project. An explicit GRADLE_USER_HOME already in the environment wins.
+func gradleEnv(base []string, gradleHome string) []string {
+	env := append([]string(nil), base...)
+	if gradleHome == "" {
+		return env
+	}
+	for _, e := range env {
+		if strings.HasPrefix(e, "GRADLE_USER_HOME=") && len(e) > len("GRADLE_USER_HOME=") {
+			return env
+		}
+	}
+	return append(env, "GRADLE_USER_HOME="+gradleHome)
+}
+
+// envDefault appends key=value when key is unset or empty in env. An existing
+// non-empty value is preserved, so an explicit caller override always wins.
+func envDefault(env []string, key, value string) []string {
+	prefix := key + "="
+	for i, e := range env {
+		if strings.HasPrefix(e, prefix) {
+			if strings.TrimSpace(strings.TrimPrefix(e, prefix)) != "" {
+				return env
+			}
+			out := append([]string(nil), env...)
+			out[i] = prefix + value
+			return out
+		}
+	}
+	return append(env, prefix+value)
 }
 
 func checkJava() error {

@@ -1,0 +1,39 @@
+# appkit demo — desktop showcase + Android target/packing showcase.
+# Build and pack from this directory, or pass --config demo/appkit.yml from the
+# repository root (for example: appkit --config demo/appkit.yml pack).
+app_id: com.malivvan.appkit.demo
+name: Appkit Demo
+version: 1.0.0
+version_code: 1
+
+min_sdk: 24
+target_sdk: 34
+compile_sdk: 35
+
+# arm64 for physical devices and x86_64 for the Android emulator.
+abis: [arm64-v8a, x86_64]
+
+# Keep the default non-sensitive set (internet, network/wifi state, vibrate,
+# wake lock); the demo declares no dangerous/sensitive permissions.
+permissions: []
+
+go:
+  tags: [android]
+  ldflags: ""
+  dir: .
+
+build:
+  output_dir: bin
+
+package:
+  name: appkit-demo
+  maintainer: "appkit contributors <appkit@example.com>"
+  description: "appkit showcase app for desktop and Android"
+  homepage: "https://github.com/malivvan/appkit"
+  license: "MIT"
+  binary: appkit-demo
+  backend: gtk4
+  architectures: [amd64, arm64]
+  formats: [android, deb, rpm, apk, ipk, arch, msi, darwin]
+  icon: ../app.png
+  desktop: true

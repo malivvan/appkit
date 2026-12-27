@@ -17,6 +17,17 @@
   --accent: #3b82f6;
   --ok: #22c55e;
   --err: #ef4444;
+  /* Safe-area insets: the plain 0px fallbacks keep older desktop engines
+     unchanged; CSS env() covers notched mobile WebViews and the Android bridge
+     also fills these custom properties from the system bars. */
+  --safe-top: 0px;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: 0px;
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: 0px;
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: 0px;
+  --safe-left: env(safe-area-inset-left, 0px);
 }
 
 html, body {
@@ -34,6 +45,14 @@ body {
   overflow: hidden;
   user-select: none;
   background: var(--bg);
+  padding-left: var(--safe-left);
+  padding-right: var(--safe-right);
+  padding-bottom: var(--safe-bottom);
+}
+
+input, .out, .log {
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 /* --- custom chrome ------------------------------------------------------- */
@@ -47,8 +66,8 @@ body {
   display: flex;
   align-items: center;
   gap: 10px;
-  height: 40px;
-  padding: 0 12px;
+  height: calc(40px + var(--safe-top));
+  padding: var(--safe-top) 12px 0;
   background: var(--panel);
   border-bottom: 1px solid var(--border);
   flex: 0 0 auto;
@@ -140,7 +159,12 @@ input {
   border: 1px solid var(--border);
   width: 140px;
 }
-button { border: 1px solid var(--border); background: var(--panel); cursor: pointer; }
+button {
+  border: 1px solid var(--border);
+  background: var(--panel);
+  cursor: pointer;
+  touch-action: manipulation;
+}
 button:hover { border-color: var(--accent); }
 button:disabled { opacity: 0.5; cursor: default; }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
@@ -151,3 +175,67 @@ button.secondary:hover { color: #fff; }
 .log li.pass::before { content: "✓ "; color: var(--ok); }
 .log li.fail::before { content: "✗ "; color: var(--err); }
 .log li .detail { color: var(--muted); }
+
+/* --- mobile / touch layout ------------------------------------------------ */
+
+/* Android runs the page fullscreen: hide desktop window controls and disable
+   the native drag region, keeping the same look and every stable id in the DOM. */
+body.is-mobile #titlebar { -app-region: no-drag; }
+body.is-mobile .tb-window { display: none; }
+
+@media (max-width: 760px) {
+  html, body { border-radius: 0; }
+
+  #titlebar {
+    height: calc(44px + var(--safe-top));
+    padding: var(--safe-top) 12px 0;
+    border-top-left-radius: 0;
+    border-top-right-radius: 0;
+  }
+
+  .layout { flex-direction: column; }
+
+  /* The sidebar collapses into a horizontally scrollable tab strip. */
+  #nav {
+    width: 100%;
+    flex-direction: row;
+    align-items: stretch;
+    overflow-x: auto;
+    overflow-y: hidden;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+    padding: 6px 8px;
+    gap: 4px;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  #nav::-webkit-scrollbar { display: none; }
+
+  .nav-item {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    padding: 9px 12px;
+    min-height: 40px;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .content {
+    padding: 12px 12px 18px;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  h1 { font-size: 17px; }
+
+  .row { gap: 10px; }
+
+  input, button {
+    min-height: 42px;
+    font-size: 16px; /* avoids mobile browser text-field zoom */
+  }
+  input[type="number"] { width: 96px; }
+  .row input[type="text"] { flex: 1 1 140px; min-width: 0; }
+  .row .out { flex: 1 1 100%; }
+
+  .log { max-height: 240px; }
+}

@@ -1,4 +1,4 @@
-.PHONY: all build vet test test-short cover lint lint-bsd cross cross-bsd cross-android dist js-check check-imports fmt tidy demo clean cmd-build cmd-vet cmd-test cmd-lint
+.PHONY: all build vet test test-short cover lint lint-bsd cross cross-bsd cross-android dist js-check check-imports fmt tidy demo demo-apk demo-pack clean cmd-build cmd-vet cmd-test cmd-lint
 
 all: build vet test check-imports cross cross-android js-check cmd-build cmd-vet cmd-test
 
@@ -101,6 +101,17 @@ tidy:
 demo:
 	mkdir -p ./build && go build -trimpath -o ./build/demo ./demo/
 
+# Build the showcase demo as a release APK (demo/appkit.yml; needs the Android
+# toolchain from `appkit doctor --fix`).
+demo-apk:
+	cd cmd && go run . --config ../demo/appkit.yml build
+
+# Build the release APK plus every desktop package format configured in
+# demo/appkit.yml (Linux deb/rpm/apk/ipk/arch, Windows MSI, macOS universal).
+demo-pack:
+	cd cmd && go run . --config ../demo/appkit.yml pack --format all
+
 clean:
 	rm -rf ./build
+	rm -rf ./demo/bin
 	rm -rf ./coverage.out

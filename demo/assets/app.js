@@ -21,6 +21,11 @@ const $ = (id) => document.getElementById(id);
 
 const hasBridge = () => typeof window.demoEcho === 'function';
 
+// demoPlatform is a constant binding from the Go side (runtime.GOOS); keeps
+// desktop sections unchanged and switches to the mobile layout/bridge on Android.
+const platform = typeof window.demoPlatform === 'string' ? window.demoPlatform : '';
+const isAndroid = platform === 'android';
+
 /* --- app sections ---------------------------------------------------------
  * The bridge sections below need the appkit host: the Go side attaches the
  * window.demo* bindings and the events bridge to the view regardless of the
@@ -29,8 +34,27 @@ const hasBridge = () => typeof window.demoEcho === 'function';
 function wireBridgeSections() {
   $('section-overview').hidden = true;
 
-  for (const id of ['bind', 'events', 'clipboard', 'dialogs', 'notify', 'autostart', 'files']) {
+  for (const id of ['bind', 'events']) {
     $(`section-${id}`).hidden = false;
+  }
+  const desktopSections = ['clipboard', 'dialogs', 'notify', 'autostart', 'files'];
+  if (isAndroid) {
+    // Android is a fullscreen WebView app: hide desktop-only controls and wire
+    // the Mobile section to appkit.Android.*.
+    document.body.classList.add('is-mobile');
+    for (const id of desktopSections) {
+      const sec = $(`section-${id}`);
+      if (sec) sec.hidden = true;
+      const nav = document.querySelector(`#nav [data-section="${id}"]`);
+      if (nav) nav.hidden = true;
+    }
+    $('section-mobile').hidden = false;
+    $('navMobile').hidden = false;
+    wireMobileSection();
+  } else {
+    for (const id of desktopSections) {
+      $(`section-${id}`).hidden = false;
+    }
   }
 
   // Bind
@@ -187,6 +211,97 @@ function wireBridgeSections() {
   });
 }
 
+/* --- mobile (Android) ---------------------------------------------------- */
+
+function wireMobileSection() {
+  $('androidInfo').addEventListener('click', async () => {
+    try {
+      const raw = await window.demoAndroidInfo();
+      const info = JSON.parse(raw || '{}');
+      $('androidInfoResult').textContent = info.name
+        ? `${info.name} ${info.version} (build ${info.build}, ${info.bundleId})`
+        : 'no app info';
+    } catch (e) {
+      $('androidInfoResult').textContent = 'error: ' + e;
+    }
+  });
+
+  $('androidShare').addEventListener('click', async () => {
+    try {
+      await window.demoAndroidShare('Hello from the appkit demo on Android!');
+      $('androidActionResult').textContent = 'share sheet opened';
+    } catch (e) {
+      $('androidActionResult').textContent = 'share failed: ' + e;
+    }
+  });
+
+  $('androidHaptic').addEventListener('click', async () => {
+    try {
+      await window.demoAndroidHaptic();
+      $('androidActionResult').textContent = 'haptic played';
+    } catch (e) {
+      $('androidActionResult').textContent = 'haptic failed: ' + e;
+    }
+  });
+
+  let keepAwake = false;
+  $('androidKeepAwake').addEventListener('click', async () => {
+    const next = !keepAwake;
+    try {
+      await window.demoAndroidKeepAwake(next);
+      keepAwake = next;
+      $('androidKeepAwake').textContent = 'Keep screen awake: ' + (keepAwake ? 'on' : 'off');
+    } catch (e) {
+      $('androidActionResult').textContent = 'keep-awake failed: ' + e;
+    }
+  });
+
+  $('androidSafeArea').addEventListener('click', async () => {
+    try {
+      const raw = await applyAndroidInsets();
+      $('androidSafeAreaResult').textContent = raw || '{}';
+    } catch (e) {
+      $('androidSafeAreaResult').textContent = 'error: ' + e;
+    }
+  });
+
+  const setOrientation = async (mode) => {
+    try {
+      await window.demoAndroidOrientation(mode);
+      $('androidOrientationResult').textContent = mode;
+    } catch (e) {
+      $('androidOrientationResult').textContent = 'orientation failed: ' + e;
+    }
+  };
+  $('androidPortrait').addEventListener('click', () => setOrientation('portrait'));
+  $('androidLandscape').addEventListener('click', () => setOrientation('landscape'));
+  $('androidAuto').addEventListener('click', () => setOrientation('auto'));
+
+  // Match the dark demo chrome with light status-bar icons, then apply the
+  // system-bar insets as CSS safe areas.
+  try {
+    if (typeof window.demoAndroidStatusBar === 'function') {
+      Promise.resolve(window.demoAndroidStatusBar('light')).catch(() => {});
+    }
+  } catch (e) { /* status bar is best-effort */ }
+  applyAndroidInsets().catch(() => {});
+}
+
+// applyAndroidInsets reads the Android system-bar insets and maps them onto the
+// CSS --safe-* custom properties (physical px -> CSS px).
+async function applyAndroidInsets() {
+  if (typeof window.demoAndroidSafeArea !== 'function') return '';
+  const raw = await window.demoAndroidSafeArea();
+  const insets = typeof raw === 'string' ? JSON.parse(raw || '{}') : (raw || {});
+  const dpr = window.devicePixelRatio || 1;
+  for (const side of ['top', 'right', 'bottom', 'left']) {
+    if (typeof insets[side] === 'number') {
+      document.documentElement.style.setProperty('--safe-' + side, Math.round(insets[side] / dpr) + 'px');
+    }
+  }
+  return typeof raw === 'string' ? raw : JSON.stringify(insets);
+}
+
 /* --- navigation ----------------------------------------------------------- */
 
 function wireNav() {
@@ -257,6 +372,12 @@ async function runSelfTest() {
     .then(fn)
     .then((detail) => { selftestLog(name, true, detail); results.push({ name, pass: true, detail }); })
     .catch((e) => { selftestLog(name, false, String(e)); results.push({ name, pass: false, detail: String(e) }); });
+  const skip = (name, reason) => {
+    const detail = 'skipped: ' + reason;
+    selftestLog(name, true, detail);
+    results.push({ name, pass: true, detail });
+    return Promise.resolve();
+  };
 
   $('selftestResult').textContent = 'running…';
 
@@ -357,51 +478,70 @@ async function runSelfTest() {
   // Clipboard round trip through the Go clipboard service. Headless boxes often
   // have no clipboard tool (xclip/xsel/wl-clipboard), so when the backend
   // reports that, the step is skipped instead of failed.
-  await step('clipboard round trip', async () => {
-    try {
-      await window.demoCopyText('selftest-clipboard');
-    } catch (e) {
-      if (/clipboard utilities/i.test(String(e))) return 'skipped: no clipboard tool on this system';
-      throw e;
-    }
-    const v = await window.demoPaste();
-    if (v !== 'selftest-clipboard') throw new Error(`paste=${JSON.stringify(v)}`);
-    return 'round-tripped';
-  });
+  if (isAndroid) {
+    await skip('clipboard round trip', 'desktop clipboard - use the Mobile section');
+    await step('mobile: Android native bridge', async () => {
+      if (typeof window.demoAndroidInfo !== 'function') throw new Error('demoAndroidInfo missing');
+      const info = JSON.parse((await window.demoAndroidInfo()) || '{}');
+      if (!info.bundleId) throw new Error('no bundleId in app info');
+      if (typeof window.demoAndroidSafeArea !== 'function') throw new Error('demoAndroidSafeArea missing');
+      const insets = JSON.parse((await window.demoAndroidSafeArea()) || '{}');
+      if (typeof insets.top !== 'number') throw new Error('safe-area insets malformed');
+      return `${info.bundleId} @ ${info.version}`;
+    });
+  } else {
+    await step('clipboard round trip', async () => {
+      try {
+        await window.demoCopyText('selftest-clipboard');
+      } catch (e) {
+        if (/clipboard utilities/i.test(String(e))) return 'skipped: no clipboard tool on this system';
+        throw e;
+      }
+      const v = await window.demoPaste();
+      if (v !== 'selftest-clipboard') throw new Error(`paste=${JSON.stringify(v)}`);
+      return 'round-tripped';
+    });
+  }
 
   // Autostart round trip through App.Autostart: register, verify, remove.
   // Self-cleaning - the demo ends with no registration for this binary - and
   // the pre-existing state (a developer who already enabled it) is restored.
-  await step('autostart round trip', async () => {
-    const wasEnabled = (await window.demoAutostartState()).enabled;
-    if (wasEnabled) await window.demoAutostartSet(false, []); // start clean
-    try {
-      await window.demoAutostartSet(true, ['--selftest-autostart']);
-    } catch (e) {
-      if (wasEnabled) await window.demoAutostartSet(true, []); // restore user state
-      throw new Error('enable failed: ' + e);
-    }
-    const on = await window.demoAutostartState();
-    let detail;
-    try {
-      if (!on.enabled) throw new Error('not enabled after Enable');
-      if (!on.backend) throw new Error('no backend reported after Enable');
-      if (!on.path) throw new Error('no registration path reported after Enable');
-      detail = `backend=${on.backend}`;
-    } finally {
-      await window.demoAutostartSet(false, []); // binding takes (on, args)
-      if (wasEnabled) await window.demoAutostartSet(true, []); // restore user state
-    }
-    const off = await window.demoAutostartState();
-    if (!wasEnabled && off.enabled) throw new Error('still enabled after Disable');
-    return `${detail}, path=${on.path}`;
-  });
+  if (isAndroid) {
+    await skip('autostart round trip', 'not supported on Android');
+  } else {
+    await step('autostart round trip', async () => {
+      const wasEnabled = (await window.demoAutostartState()).enabled;
+      if (wasEnabled) await window.demoAutostartSet(false, []); // start clean
+      try {
+        await window.demoAutostartSet(true, ['--selftest-autostart']);
+      } catch (e) {
+        if (wasEnabled) await window.demoAutostartSet(true, []); // restore user state
+        throw new Error('enable failed: ' + e);
+      }
+      const on = await window.demoAutostartState();
+      let detail;
+      try {
+        if (!on.enabled) throw new Error('not enabled after Enable');
+        if (!on.backend) throw new Error('no backend reported after Enable');
+        if (!on.path) throw new Error('no registration path reported after Enable');
+        detail = `backend=${on.backend}`;
+      } finally {
+        await window.demoAutostartSet(false, []); // binding takes (on, args)
+        if (wasEnabled) await window.demoAutostartSet(true, []); // restore user state
+      }
+      const off = await window.demoAutostartState();
+      if (!wasEnabled && off.enabled) throw new Error('still enabled after Disable');
+      return `${detail}, path=${on.path}`;
+    });
+  }
 
   // Drag-region contract: the stylesheet must carry the appkit drag rule.
   // Browsers can drop unknown -webkit- properties from the parsed CSSOM (the
   // appkit tracker reads the raw stylesheet text for the same reason), so scan
   // both cssRules and the fetched raw text, polling while the sheet loads.
-  await step('custom chrome drag region', async () => {
+  if (isAndroid) {
+    await skip('custom chrome drag region', 'Android is fullscreen - no desktop drag regions');
+  } else await step('custom chrome drag region', async () => {
     const hasRule = (text) => text.includes('-app-region') || text.includes('-webkit-app-region') || text.includes('-webview-app-region');
     const deadline = Date.now() + 5000;
     while (Date.now() < deadline) {
@@ -466,20 +606,18 @@ async function runSelfTest() {
 
   // Notifications: a real call. An unsupported/unavailable platform reports an
   // error string, which is recorded as a skip rather than a failure.
-  await step('notify: desktop notification', async () => {
-    const r = await window.demoNotify();
-    return r === '' ? 'notification sent' : 'skipped: ' + r;
-  });
+  if (isAndroid) {
+    await skip('notify: desktop notification', 'use the Mobile section on Android');
+  } else {
+    await step('notify: desktop notification', async () => {
+      const r = await window.demoNotify();
+      return r === '' ? 'notification sent' : 'skipped: ' + r;
+    });
+  }
 
   // Features the page cannot drive itself. They are recorded as passing
   // skips (with a reason) so the suite's breadth matches the advertised
   // feature set instead of silently omitting them.
-  const skip = (name, reason) => {
-    const detail = 'skipped: ' + reason;
-    selftestLog(name, true, detail);
-    results.push({ name, pass: true, detail });
-    return Promise.resolve();
-  };
   await skip('dialog: native panels', 'modal panel - use the Dialogs section or dialog/demo');
   await skip('open / reveal', 'launches the desktop handler - use the Files section');
   await skip('tray Show / Hide', '--selftest runs without a tray host; use ./demo -tray');
@@ -509,6 +647,14 @@ if (hasBridge()) {
 
 function boot() {
   wireNav();
+  if (isAndroid) {
+    document.body.classList.add('is-mobile');
+    const badge = $('tbPlatform');
+    if (badge) {
+      badge.textContent = 'Android';
+      badge.hidden = false;
+    }
+  }
   if (hasBridge()) {
     wireBridgeSections();
   } else {

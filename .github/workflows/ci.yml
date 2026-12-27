@@ -207,9 +207,57 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  packages:
+    name: Build Android APK and release packages
+    runs-on: ubuntu-latest
+    env:
+      # Force the appkit-managed toolchain under ~/.appkit (see doctor --fix)
+      # instead of the runner's preinstalled Android SDK.
+      ANDROID_HOME: ''
+      ANDROID_SDK_ROOT: ''
+      ANDROID_NDK_HOME: ''
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Build the appkit CLI
+        run: |
+          cd cmd
+          go build -o ../appkit .
+
+      - name: Install the Android toolchain
+        run: ./appkit --config demo/appkit.yml doctor --fix --yes
+
+      - name: Build the demo Android APK and desktop packages
+        run: |
+          set -euo pipefail
+          ./appkit --config demo/appkit.yml pack --output "$GITHUB_WORKSPACE/dist"
+          mkdir -p dist
+          cp demo/bin/*.apk dist/
+          # Release assets must be files: archive the macOS .app bundle.
+          if [ -d "dist/Appkit Demo.app" ]; then
+            tar -czf dist/appkit-demo-macos-app.tar.gz -C dist "Appkit Demo.app"
+            rm -rf "dist/Appkit Demo.app"
+          fi
+          ls -lh dist
+
+      - name: Upload release packages
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: dist/*
+          if-no-files-found: error
+
   release:
     name: Release ${{ github.ref_name }}
-    needs: [lint, unix, macos, windows, build]
+    needs: [lint, unix, macos, windows, build, packages]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:

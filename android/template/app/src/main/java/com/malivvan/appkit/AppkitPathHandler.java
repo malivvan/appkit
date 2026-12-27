@@ -50,11 +50,16 @@ public class AppkitPathHandler implements WebViewAssetLoader.PathHandler {
         String mimeType = bridge.getAssetMimeType(path);
         if (DEBUG) Log.d(TAG, "Serving " + path + " with type " + mimeType + " (" + data.length + " bytes)");
 
-        // Create response
+        // Create response. Keep the same cross-origin isolation headers as the
+        // desktop backends so SharedArrayBuffer / crossOriginIsolated work in the
+        // Android WebView too.
         InputStream inputStream = new ByteArrayInputStream(data);
         Map<String, String> headers = new HashMap<>();
         headers.put("Access-Control-Allow-Origin", "*");
         headers.put("Cache-Control", "no-cache");
+        headers.put("Cross-Origin-Opener-Policy", "same-origin");
+        headers.put("Cross-Origin-Embedder-Policy", "require-corp");
+        headers.put("Cross-Origin-Resource-Policy", "same-origin");
 
         return new WebResourceResponse(
                 mimeType,
