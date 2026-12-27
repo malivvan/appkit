@@ -68,6 +68,9 @@ public class MainActivity extends AppCompatActivity {
     // network/screen broadcasts don't wake the app.
     private boolean systemReceiversRegistered = false;
     private WebViewAssetLoader assetLoader;
+    // Whether the JS bridge interface is currently attached to the WebView
+    // (detached after a disallowed navigation, reattached on the app origin).
+    private boolean bridgeAttached = true;
     // Runtime core to run on page load when DOCUMENT_START_SCRIPT is not supported
     private String fallbackRuntimeScript;
 
@@ -110,6 +113,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
+    @SuppressWarnings("deprecation")
     private void setupWebView() {
         webView = findViewById(R.id.webview);
         bridge.setWebView(webView);
@@ -133,6 +137,8 @@ public class MainActivity extends AppCompatActivity {
         settings.setDatabaseEnabled(true);
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
+        settings.setAllowFileAccessFromFileURLs(false);
+        settings.setAllowUniversalAccessFromFileURLs(false);
         settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
 
@@ -172,9 +178,43 @@ public class MainActivity extends AppCompatActivity {
                 return super.shouldInterceptRequest(view, request);
             }
 
+            private boolean handleNavigation(WebView view, String url) {
+                bridge.setCurrentUrl(url);
+                int decision = bridge.handleNavigation(url);
+                if (decision == 2 && bridgeAttached) {
+                    view.removeJavascriptInterface("__appkitbridge__");
+                    bridgeAttached = false;
+                }
+                return decision != 0;
+            }
+
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                return handleNavigation(view, request.getUrl().toString());
+            }
+
+            @SuppressWarnings("deprecation")
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, String url) {
+                return handleNavigation(view, url);
+            }
+
+            @Override
+            public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                super.onPageStarted(view, url, favicon);
+                bridge.setCurrentUrl(url);
+                String origin = ASSET_SCHEME + "://" + ASSET_HOST;
+                if (!bridgeAttached && url != null &&
+                        (url.equals(origin) || url.startsWith(origin + "/"))) {
+                    view.addJavascriptInterface(new AppkitJSBridge(bridge, webView), "__appkitbridge__");
+                    bridgeAttached = true;
+                }
+            }
+
             @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
+                bridge.setCurrentUrl(url);
                 if (DEBUG) Log.d(TAG, "Page loaded: " + url);
                 if (fallbackRuntimeScript != null) {
                     view.evaluateJavascript(fallbackRuntimeScript, null);

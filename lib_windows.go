@@ -54,6 +54,7 @@ var (
 	iidScriptAdded          = guid{0xB99369F3, 0x9B11, 0x47B5, [8]byte{0xBC, 0x6F, 0x8E, 0x78, 0x95, 0xFC, 0xEA, 0x17}}
 	iidWebResourceRequested = guid{0xAB00B74C, 0x15F1, 0x4646, [8]byte{0x80, 0xE8, 0xE7, 0x63, 0x41, 0xD2, 0x5D, 0x71}}
 	iidNavigationCompleted  = guid{0xD33A35BF, 0x1C49, 0x4F98, [8]byte{0x93, 0xAB, 0x00, 0x6E, 0x05, 0x33, 0xFE, 0x1C}}
+	iidNavigationStarting   = guid{0x5B495469, 0xE119, 0x438A, [8]byte{0x9B, 0x18, 0x76, 0x04, 0xF2, 0x5F, 0x2E, 0x49}}
 
 	iidSettings3 = guid{0xFDB5AB74, 0xAF33, 0x4854, [8]byte{0x84, 0xF0, 0x0A, 0x63, 0x1D, 0xEB, 0x5E, 0xBA}}
 	iidSettings4 = guid{0xCB56846C, 0x4168, 0x4D53, [8]byte{0xB0, 0x4F, 0x03, 0xB6, 0xD6, 0x79, 0x6F, 0xF2}}
@@ -279,6 +280,34 @@ func (i *navigationCompletedArgs) IsSuccess() bool {
 	return ok != 0
 }
 
+type navigationStartingArgsVtbl struct {
+	unknownVtbl
+	GetUri             uintptr
+	GetIsUserInitiated uintptr
+	GetIsRedirected    uintptr
+	GetRequestHeaders  uintptr
+	GetCancel          uintptr
+	PutCancel          uintptr
+	GetNavigationId    uintptr
+}
+
+type navigationStartingArgs struct {
+	vtbl *navigationStartingArgsVtbl
+}
+
+func asNavigationStartingArgs(p uintptr) *navigationStartingArgs {
+	return (*navigationStartingArgs)(asPointer(p))
+}
+
+func (i *navigationStartingArgs) GetUri(out *uintptr) uintptr {
+	r, _, _ := purego.SyscallN(i.vtbl.GetUri, uintptr(unsafe.Pointer(i)), uintptr(unsafe.Pointer(out)))
+	return r
+}
+
+func (i *navigationStartingArgs) PutCancel(cancel bool) {
+	purego.SyscallN(i.vtbl.PutCancel, uintptr(unsafe.Pointer(i)), boolToUint(cancel))
+}
+
 func asEnvironment(p uintptr) *environment { return (*environment)(asPointer(p)) }
 func asController(p uintptr) *controller   { return (*controller)(asPointer(p)) }
 func asController2(p uintptr) *controller2 { return (*controller2)(asPointer(p)) }
@@ -380,6 +409,9 @@ func (i *coreWebView2) AddWebMessageReceived(handler uintptr, token *uint64) {
 func (i *coreWebView2) AddNavigationCompleted(handler uintptr, token *uint64) {
 	purego.SyscallN(i.vtbl.AddNavigationCompleted, uintptr(unsafe.Pointer(i)), handler, uintptr(unsafe.Pointer(token)))
 }
+func (i *coreWebView2) AddNavigationStarting(handler uintptr, token *uint64) {
+	purego.SyscallN(i.vtbl.AddNavigationStarting, uintptr(unsafe.Pointer(i)), handler, uintptr(unsafe.Pointer(token)))
+}
 func (i *coreWebView2) AddWebResourceRequested(handler uintptr, token *uint64) {
 	purego.SyscallN(i.vtbl.AddWebResourceRequested, uintptr(unsafe.Pointer(i)), handler, uintptr(unsafe.Pointer(token)))
 }
@@ -465,6 +497,7 @@ const (
 	kindScript
 	kindWebResourceRequested
 	kindNavigationCompleted
+	kindNavigationStarting
 )
 
 type comHandlerVtbl struct {
@@ -562,6 +595,9 @@ func handlerInvoke(this, a, b uintptr) uintptr {
 				w.navH = newCOMHandler(w.id, kindNavigationCompleted, &iidNavigationCompleted)
 				var navTok uint64
 				cw.AddNavigationCompleted(handlerPtr(w.navH), &navTok)
+				w.navStartH = newCOMHandler(w.id, kindNavigationStarting, &iidNavigationStarting)
+				var navStartTok uint64
+				cw.AddNavigationStarting(handlerPtr(w.navStartH), &navStartTok)
 				if w.serve != nil {
 					w.wrrH = newCOMHandler(w.id, kindWebResourceRequested, &iidWebResourceRequested)
 					var wrrTok uint64
@@ -583,6 +619,18 @@ func handlerInvoke(this, a, b uintptr) uintptr {
 	case kindNavigationCompleted:
 		if b != 0 && asNavigationCompletedArgs(b).IsSuccess() {
 			w.markReady()
+		}
+	case kindNavigationStarting:
+		if b != 0 {
+			a := asNavigationStartingArgs(b)
+			var uriPtr uintptr
+			if int32(a.GetUri(&uriPtr)) >= 0 && uriPtr != 0 {
+				uri := wideToString(uriPtr)
+				freeTaskMem(uriPtr)
+				if !w.allowNavigation(uri, true) {
+					a.PutCancel(true)
+				}
+			}
 		}
 	case kindScript:
 		if int32(a) >= 0 && b != 0 {
@@ -858,7 +906,7 @@ func (w *webview) embed(v *View) error {
 
 	w.applyWebView2BackgroundColor()
 
-	w.pushUserScript(buildInitScript(bridgePostFn))
+	w.pushUserScript(buildInitScriptFor(bridgePostFn, w.sessionToken()))
 
 	w.resizeWebView()
 	asController(w.controller).PutIsVisible(true)
@@ -1085,6 +1133,11 @@ func (w *webview) rebuildUserScripts() {
 }
 
 func (w *webview) BindBatch(batch []bindItem) error {
+	for _, item := range batch {
+		if err := w.authorizeBind(item.name); err != nil {
+			return err
+		}
+	}
 	prepared, live, err := stageBindings(batch)
 	if err != nil {
 		return err
@@ -1117,12 +1170,16 @@ func (w *webview) Unbind(name string) error {
 
 func (w *webview) onMessage(body string) {
 	var m struct {
-		ID     string          `json:"id"`
-		Method string          `json:"method"`
-		Params json.RawMessage `json:"params"`
+		ID      string          `json:"id"`
+		Method  string          `json:"method"`
+		Params  json.RawMessage `json:"params"`
+		Session string          `json:"session"`
 	}
 	err := json.Unmarshal([]byte(body), &m)
 	if err != nil {
+		return
+	}
+	if !w.bridgeAllowed() {
 		return
 	}
 	if m.Method == methodAppRegions {
@@ -1149,6 +1206,13 @@ func (w *webview) onMessage(body string) {
 	b, ok := w.bindings[m.Method]
 	w.mu.Unlock()
 	if !ok || b.kind != bindingFunc {
+		return
+	}
+	if !w.sessionOK(m.Session) {
+		return
+	}
+	if err := w.checkScope(m.Method, m.Params); err != nil {
+		w.resolve(m.ID, -1, err.Error())
 		return
 	}
 	w.calls.do(func() {
@@ -1341,6 +1405,9 @@ func (w *webview) serveWindowsScheme(args uintptr) {
 		"\r\n" + headerCOOP + ": " + valSameOrigin +
 		"\r\n" + headerCOEP + ": " + valRequireCorp +
 		"\r\n" + headerCORP + ": " + valSameOrigin
+	if w.security != nil && w.security.csp != "" {
+		headers += "\r\n" + headerCSP + ": " + w.security.csp
+	}
 	var respObj uintptr
 	if int32(asEnvironment(w.environment).CreateWebResourceResponse(stream, 200, utf16("OK"), utf16(headers), &respObj)) < 0 || respObj == 0 {
 		return
@@ -1652,6 +1719,7 @@ type webview struct {
 	scriptH     *comHandler
 	wrrH        *comHandler
 	navH        *comHandler
+	navStartH   *comHandler
 	ready       bool
 	scriptDone  bool
 	lastScript  string
@@ -1659,8 +1727,11 @@ type webview struct {
 	serve           contentFunc
 	schemeAuthority string
 
-	contentBase string
-	transient   *localServer
+	contentBase   string
+	contentOrigin string
+	transient     *localServer
+
+	security *viewSecurity
 
 	minWidth, minHeight int32
 	maxWidth, maxHeight int32
@@ -1714,6 +1785,7 @@ func newView(v *View, serve contentFunc) (*webview, error) {
 		bindings:    map[string]binding{},
 		dispatchMap: map[uintptr]func(){},
 		serve:       serve,
+		security:    v.sec,
 	}
 	w.id = registerEngine(w)
 	w.hinst = getModuleHandleW(0)
@@ -1778,6 +1850,11 @@ func newView(v *View, serve contentFunc) (*webview, error) {
 	if err != nil {
 		w.Destroy()
 		return nil, err
+	}
+	if w.contentBase != "" {
+		w.contentOrigin = originOf(w.contentBase)
+	} else if w.serve != nil {
+		w.contentOrigin = schemeVirtualHost
 	}
 	return w, nil
 }

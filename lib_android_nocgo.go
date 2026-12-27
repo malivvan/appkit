@@ -70,8 +70,10 @@ type webview struct {
 	serve          contentFunc
 	userScriptSrcs []string
 	contentBase    string
+	contentOrigin  string
 	transient      *localServer
 	view           *View
+	security       *viewSecurity
 }
 
 func (w *webview) BindBatch([]bindItem) error { return ErrUnsupported }

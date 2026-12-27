@@ -41,6 +41,9 @@ const (
 
 	wkInjectionTimeAtDocumentStart = 0
 
+	wkNavigationActionPolicyCancel = 0
+	wkNavigationActionPolicyAllow  = 1
+
 	defaultWidth  = 640
 	defaultHeight = 480
 )
@@ -108,6 +111,7 @@ var (
 
 	appDelegateClass, scriptHandlerClass, windowDelegateClass, uiDelegateClass objc.Class
 	schemeHandlerClass, firstMouseViewClass, borderlessWindowClass             objc.Class
+	navigationDelegateClass                                                    objc.Class
 )
 
 var (
@@ -145,6 +149,7 @@ type webview struct {
 	webView        objc.ID
 	manager        objc.ID
 	scriptHandler  objc.ID
+	navDelegate    objc.ID
 
 	ownsWindow bool
 	firstMouse bool
@@ -187,8 +192,11 @@ type webview struct {
 	serve        contentFunc
 
 	contentBase       string
+	contentOrigin     string
 	transient         *localServer
 	schemeHandlerObjs []objc.ID
+
+	security *viewSecurity
 }
 
 func ensureInit() error {
@@ -316,6 +324,27 @@ func registerAppClasses() error {
 		return fmt.Errorf("webview: ui delegate class: %w", err)
 	}
 
+	navigationDelegateClass, err = objc.RegisterClass(
+		"AppkitNavigationDelegate", objc.GetClass("NSObject"),
+		[]*objc.Protocol{objc.GetProtocol("WKNavigationDelegate")}, nil,
+		[]objc.MethodDef{
+			{
+				Cmd: selector("webView:decidePolicyForNavigationAction:decisionHandler:"),
+				Fn:  decideNavigationAction,
+			},
+			{
+				Cmd: selector("webView:didFinishNavigation:"),
+				Fn: func(self objc.ID, _cmd objc.SEL, _webView, _navigation objc.ID) {
+					if w := lookupEngine(self); w != nil {
+						w.markReady()
+					}
+				},
+			},
+		})
+	if err != nil {
+		return fmt.Errorf("webview: navigation delegate class: %w", err)
+	}
+
 	schemeHandlerClass, err = objc.RegisterClass(
 		"AppkitURLSchemeHandler", objc.GetClass("NSObject"),
 		[]*objc.Protocol{objc.GetProtocol("WKURLSchemeHandler")}, nil,
@@ -393,6 +422,7 @@ func newWebView(v *View, serve contentFunc, app objc.ID, loopRunning bool) *webv
 		closed:     make(chan struct{}),
 		lastWidth:  defaultWidth,
 		lastHeight: defaultHeight,
+		security:   v.sec,
 	}
 	w.app = app
 	w.initWindow(objc.ID(uintptr(v.window)))
@@ -466,7 +496,9 @@ func newWebView(v *View, serve contentFunc, app objc.ID, loopRunning bool) *webv
 		w.uiDelegate = objc.ID(uiDelegateClass).Send(selector("new"))
 		registerEngine(w.uiDelegate, w)
 		w.webView.Send(selector("setUIDelegate:"), w.uiDelegate)
-		w.webView.Send(selector("setNavigationDelegate:"), w.uiDelegate)
+		w.navDelegate = objc.ID(navigationDelegateClass).Send(selector("new"))
+		registerEngine(w.navDelegate, w)
+		w.webView.Send(selector("setNavigationDelegate:"), w.navDelegate)
 
 		handler := objc.ID(scriptHandlerClass).Send(selector("new"))
 		registerEngine(handler, w)
@@ -474,7 +506,7 @@ func newWebView(v *View, serve contentFunc, app objc.ID, loopRunning bool) *webv
 		w.scriptHandler = handler
 		w.manager.Send(selector("addScriptMessageHandler:name:"), handler, nsString("__webview__"))
 
-		w.pushUserScript(buildInitScript(bridgePostFn))
+		w.pushUserScript(buildInitScriptFor(bridgePostFn, w.sessionToken()))
 		w.isInitScriptAdded = true
 
 		widget := objcClass("NSView").Send(selector("alloc")).Send(selector("initWithFrame:"), rect)
@@ -502,7 +534,45 @@ func newWebView(v *View, serve contentFunc, app objc.ID, loopRunning bool) *webv
 	} else if tr != nil {
 		closeLoopbackServer(tr)
 	}
+	if w.contentBase != "" {
+		w.contentOrigin = originOf(w.contentBase)
+	} else if w.serve != nil {
+		w.contentOrigin = schemeName + "://"
+	}
 	return w
+}
+
+func decideNavigationAction(self objc.ID, _cmd objc.SEL, webView, navigationAction, decisionHandler objc.ID) {
+	w := lookupEngine(self)
+	allow := true
+	if w != nil {
+		urlStr := ""
+		if req := navigationAction.Send(selector("request")); req != 0 {
+			if nsurl := req.Send(selector("URL")); nsurl != 0 {
+				urlStr = cString(nsurl.Send(selector("absoluteString")).Send(selector("UTF8String")))
+			}
+		}
+		topLevel := true
+		if frame := navigationAction.Send(selector("targetFrame")); frame != 0 {
+			topLevel = frame.Send(selector("isMainFrame")) != 0
+		}
+		allow = w.allowNavigation(urlStr, topLevel)
+	}
+	decision := wkNavigationActionPolicyCancel
+	if allow {
+		decision = wkNavigationActionPolicyAllow
+	}
+	invokeBlockInteger(decisionHandler, decision)
+}
+
+// invokeBlockInteger calls a block taking one NSInteger argument (for example
+// a navigation policy decision handler).
+func invokeBlockInteger(block objc.ID, value int) {
+	sig := objcClass("NSMethodSignature").Send(selector("signatureWithObjCTypes:"), "v@?q")
+	inv := objcClass("NSInvocation").Send(selector("invocationWithMethodSignature:"), sig)
+	inv.Send(selector("setTarget:"), block)
+	inv.Send(selector("setArgument:atIndex:"), unsafe.Pointer(&value), 1)
+	inv.Send(selector("invoke"))
 }
 
 func platformBackend() string { return "WKWebView" }
@@ -532,6 +602,9 @@ func startURLSchemeTask(self objc.ID, _cmd objc.SEL, webView objc.ID, task objc.
 		data := objcClass("NSData").Send(selector("dataWithBytes:length:"), dataPtr, len(body))
 		headers := objcClass("NSMutableDictionary").Send(selector("dictionary"))
 		headers.Send(selector("setObject:forKey:"), nsString(contentMIME(resp)), nsString("Content-Type"))
+		if w.security != nil && w.security.csp != "" {
+			headers.Send(selector("setObject:forKey:"), nsString(w.security.csp), nsString(headerCSP))
+		}
 		urlResp := objcClass("NSHTTPURLResponse").Send(selector("alloc")).Send(
 			selector("initWithURL:statusCode:HTTPVersion:headerFields:"),
 			nsurl, 200, nsString("HTTP/1.1"), headers)
@@ -1170,6 +1243,11 @@ func (w *webview) Eval(js string) {
 }
 
 func (w *webview) BindBatch(batch []bindItem) error {
+	for _, item := range batch {
+		if err := w.authorizeBind(item.name); err != nil {
+			return err
+		}
+	}
 	prepared, live, err := stageBindings(batch)
 	if err != nil {
 		return err
@@ -1219,10 +1297,15 @@ func (w *webview) destroyWebViewOnUI() {
 			if w.webView != 0 {
 				if w.uiDelegate != 0 {
 					w.webView.Send(selector("setUIDelegate:"), objc.ID(0))
-					w.webView.Send(selector("setNavigationDelegate:"), objc.ID(0))
 					unregisterEngine(w.uiDelegate)
 					w.uiDelegate.Send(selector("release"))
 					w.uiDelegate = 0
+				}
+				if w.navDelegate != 0 {
+					w.webView.Send(selector("setNavigationDelegate:"), objc.ID(0))
+					unregisterEngine(w.navDelegate)
+					w.navDelegate.Send(selector("release"))
+					w.navDelegate = 0
 				}
 				w.webView.Send(selector("release"))
 				w.webView = 0
@@ -1313,12 +1396,16 @@ func addWKScript(manager objc.ID, src string) {
 
 func (w *webview) onMessage(body string) {
 	var m struct {
-		ID     string          `json:"id"`
-		Method string          `json:"method"`
-		Params json.RawMessage `json:"params"`
+		ID      string          `json:"id"`
+		Method  string          `json:"method"`
+		Params  json.RawMessage `json:"params"`
+		Session string          `json:"session"`
 	}
 	err := json.Unmarshal([]byte(body), &m)
 	if err != nil {
+		return
+	}
+	if !w.bridgeAllowed() {
 		return
 	}
 	if m.Method == methodWindowDrag {
@@ -1341,6 +1428,13 @@ func (w *webview) onMessage(body string) {
 	b, ok := w.bindings[m.Method]
 	w.mu.Unlock()
 	if !ok || b.kind != bindingFunc {
+		return
+	}
+	if !w.sessionOK(m.Session) {
+		return
+	}
+	if err := w.checkScope(m.Method, m.Params); err != nil {
+		w.resolve(m.ID, -1, err.Error())
 		return
 	}
 	w.calls.do(func() {

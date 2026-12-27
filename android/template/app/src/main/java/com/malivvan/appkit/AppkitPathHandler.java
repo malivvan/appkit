@@ -60,6 +60,10 @@ public class AppkitPathHandler implements WebViewAssetLoader.PathHandler {
         headers.put("Cross-Origin-Opener-Policy", "same-origin");
         headers.put("Cross-Origin-Embedder-Policy", "require-corp");
         headers.put("Cross-Origin-Resource-Policy", "same-origin");
+        String csp = bridge.getCSP();
+        if (csp != null && !csp.isEmpty()) {
+            headers.put("Content-Security-Policy", csp);
+        }
 
         return new WebResourceResponse(
                 mimeType,

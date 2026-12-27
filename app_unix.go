@@ -446,3 +446,8 @@ func unquoteDesktopToken(s string) string {
 	}
 	return b.String()
 }
+
+// platformWebViewVersion reports the WebKitGTK engine version when it can be
+// determined cheaply; the OS package manager owns updates, so an empty string
+// means the minimum-version check is skipped.
+func platformWebViewVersion() string { return "" }

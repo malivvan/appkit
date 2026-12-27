@@ -534,3 +534,8 @@ func smAppServiceFailure(errID objc.ID, what string) error {
 	}
 	return errors.New("appkit: SMAppService " + what + " failed")
 }
+
+// platformWebViewVersion reports the WKWebView engine version. Safari/WebKit
+// updates ship with the OS and no cheap runtime API reports the WebKit build,
+// so the minimum-version check is skipped on macOS.
+func platformWebViewVersion() string { return "" }

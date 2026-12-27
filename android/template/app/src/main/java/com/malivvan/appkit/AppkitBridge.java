@@ -81,9 +81,12 @@ public class AppkitBridge {
         System.loadLibrary("appkit");
     }
 
+    private static final String ASSET_ORIGIN = "https://appkit.localhost";
+
     private final Activity activity;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private WebView webView;
+    private volatile String currentUrl = "";
     private volatile boolean goRequestedURL = false;
     private volatile boolean initialized = false;
     private SharedPreferences cachedSecurePrefs;
@@ -125,6 +128,9 @@ public class AppkitBridge {
     private static native void nativeMainThreadCallback(int callbackID);
     private static native void nativeEmitSystemEvent(String name, String json);
     private static native void nativeEmitEvent(String name, String json);
+    private static native String nativeGetCSP();
+    private static native int nativeHandleNavigation(String url);
+    private static native boolean nativeIsStrict();
 
     public AppkitBridge(Activity activity) {
         this.activity = activity;
@@ -211,7 +217,82 @@ public class AppkitBridge {
      * Notify Go that the page finished loading.
      */
     public void onPageFinished(String url) {
+        setCurrentUrl(url);
         if (initialized) nativeOnPageFinished(url);
+    }
+
+    /**
+     * Record the current top-level document URL for origin gating of the JS
+     * bridge.
+     */
+    public void setCurrentUrl(String url) {
+        this.currentUrl = url != null ? url : "";
+    }
+
+    /**
+     * Report whether the current top-level document is the app's own content
+     * origin. In strict mode the Java bridge rejects calls from any other
+     * document/frame origin.
+     */
+    public boolean isOriginAllowed() {
+        if (!isStrict()) return true;
+        String u = currentUrl;
+        return u != null && (u.startsWith(ASSET_ORIGIN + "/") || u.equals(ASSET_ORIGIN));
+    }
+
+    public boolean isStrict() {
+        if (!initialized) return false;
+        try {
+            return nativeIsStrict();
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
+    /**
+     * Content-Security-Policy configured for the current view (empty when
+     * disabled).
+     */
+    public String getCSP() {
+        if (!initialized) return "";
+        try {
+            String csp = nativeGetCSP();
+            return csp != null ? csp : "";
+        } catch (Throwable e) {
+            Log.e(TAG, "getCSP failed", e);
+            return "";
+        }
+    }
+
+    /**
+     * Decide a navigation request: 0 allow in place, 1 block (opened
+     * externally or ignored), 2 block and detach the JS bridge.
+     */
+    public int handleNavigation(String url) {
+        if (!initialized || url == null) return 0;
+        try {
+            return nativeHandleNavigation(url);
+        } catch (Throwable e) {
+            Log.e(TAG, "handleNavigation failed", e);
+            return 0;
+        }
+    }
+
+    /**
+     * Installed Android System WebView package version (empty when unknown).
+     */
+    public String getWebViewVersion() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                PackageInfo info = WebView.getCurrentWebViewPackage();
+                if (info != null && info.versionName != null) {
+                    return info.versionName;
+                }
+            } catch (Throwable e) {
+                Log.e(TAG, "getWebViewVersion failed", e);
+            }
+        }
+        return "";
     }
 
     /**

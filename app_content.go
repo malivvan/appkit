@@ -22,6 +22,7 @@ const (
 	headerCOOP = "Cross-Origin-Opener-Policy"
 	headerCOEP = "Cross-Origin-Embedder-Policy"
 	headerCORP = "Cross-Origin-Resource-Policy"
+	headerCSP  = "Content-Security-Policy"
 
 	valSameOrigin  = "same-origin"
 	valRequireCorp = "require-corp"
@@ -231,7 +232,7 @@ func (s *appRuntime) startContentServer(v *View) (*localServer, error) {
 	if s.cfg.FS == nil {
 		return nil, nil
 	}
-	srv, _, err := startLocalServer(fsContentFunc(s.cfg.FS, v))
+	srv, _, err := startLocalServerWithCSP(fsContentFunc(s.cfg.FS, v), viewCSP(v))
 	if err != nil {
 		return nil, fmt.Errorf("appkit: serve App.FS for a view: %w", err)
 	}

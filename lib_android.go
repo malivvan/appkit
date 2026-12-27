@@ -456,12 +456,16 @@ func newView(v *View, serve contentFunc) (*webview, error) {
 		bindings: map[string]binding{},
 		serve:    serve,
 		view:     v,
+		security: v.sec,
+	}
+	if serve != nil {
+		w.contentOrigin = assetOrigin
 	}
 	androidView = w
 	// The bridge init script is injected at document start by the Java host
 	// (nativeGetRuntimeScript); events and binding scripts follow via Init and
 	// runtimeScript's bind script.
-	w.pushUserScript(buildInitScript(androidBridgePostFn))
+	w.pushUserScript(buildInitScriptFor(androidBridgePostFn, w.sessionToken()))
 	emitAppEvent(EventActivityCreated, "{}")
 	return w, nil
 }
@@ -493,8 +497,10 @@ type webview struct {
 	serve          contentFunc
 	userScriptSrcs []string
 	contentBase    string
+	contentOrigin  string
 	transient      *localServer
 	view           *View
+	security       *viewSecurity
 }
 
 const androidBridgePostFn = `function(message) {
@@ -524,6 +530,11 @@ func (w *webview) Eval(js string)    { executeJavaScript(js) }
 func (w *webview) Dispatch(f func()) { f() }
 
 func (w *webview) BindBatch(batch []bindItem) error {
+	for _, item := range batch {
+		if err := w.authorizeBind(item.name); err != nil {
+			return err
+		}
+	}
 	prepared, live, err := stageBindings(batch)
 	if err != nil {
 		return err
@@ -583,11 +594,15 @@ func (w *webview) Destroy()               {}
 
 func (w *webview) onMessage(body string) {
 	var m struct {
-		ID     string          `json:"id"`
-		Method string          `json:"method"`
-		Params json.RawMessage `json:"params"`
+		ID      string          `json:"id"`
+		Method  string          `json:"method"`
+		Params  json.RawMessage `json:"params"`
+		Session string          `json:"session"`
 	}
 	if err := json.Unmarshal([]byte(body), &m); err != nil {
+		return
+	}
+	if !w.bridgeAllowed() {
 		return
 	}
 	if m.Method == methodBindError {
@@ -598,6 +613,13 @@ func (w *webview) onMessage(body string) {
 	b, ok := w.bindings[m.Method]
 	w.mu.Unlock()
 	if !ok || b.kind != bindingFunc {
+		return
+	}
+	if !w.sessionOK(m.Session) {
+		return
+	}
+	if err := w.checkScope(m.Method, m.Params); err != nil {
+		w.resolve(m.ID, -1, err.Error())
 		return
 	}
 	w.calls.do(func() {
@@ -661,6 +683,47 @@ func Java_com_malivvan_appkit_AppkitBridge_nativeOnStop(env *C.JNIEnv, obj C.job
 //export Java_com_malivvan_appkit_AppkitBridge_nativeOnLowMemory
 func Java_com_malivvan_appkit_AppkitBridge_nativeOnLowMemory(env *C.JNIEnv, obj C.jobject) {
 	emitAppEvent(EventApplicationLowMemory, "{}")
+}
+
+//export Java_com_malivvan_appkit_AppkitBridge_nativeIsStrict
+func Java_com_malivvan_appkit_AppkitBridge_nativeIsStrict(env *C.JNIEnv, obj C.jobject) C.jboolean {
+	if w := activeAndroidView(); w != nil && w.security != nil && w.security.strict {
+		return 1
+	}
+	return 0
+}
+
+//export Java_com_malivvan_appkit_AppkitBridge_nativeGetCSP
+func Java_com_malivvan_appkit_AppkitBridge_nativeGetCSP(env *C.JNIEnv, obj C.jobject) C.jstring {
+	csp := ""
+	if w := activeAndroidView(); w != nil && w.security != nil {
+		csp = w.security.csp
+	}
+	ccsp := C.CString(csp)
+	defer C.free(unsafe.Pointer(ccsp))
+	return C.createJString(env, ccsp)
+}
+
+//export Java_com_malivvan_appkit_AppkitBridge_nativeHandleNavigation
+func Java_com_malivvan_appkit_AppkitBridge_nativeHandleNavigation(env *C.JNIEnv, obj C.jobject, jurl C.jstring) C.jint {
+	cURL := C.jstringToC(env, jurl)
+	url := ""
+	if cURL != nil {
+		url = C.GoString(cURL)
+		C.releaseJString(env, jurl, cURL)
+	}
+	w := activeAndroidView()
+	if w == nil {
+		return 0
+	}
+	switch w.decideNavigation(url) {
+	case navAllow:
+		return 0
+	case navBlock:
+		return 1
+	default:
+		return 2
+	}
 }
 
 //export Java_com_malivvan_appkit_AppkitBridge_nativeOnPageFinished

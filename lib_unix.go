@@ -166,6 +166,12 @@ var (
 	webkitWebViewRunJavascript      func(webview uintptr, script string, cancellable, callback, userData uintptr)
 	haveEvaluateJavascript          bool
 
+	webkitNavigationPolicyDecisionGetNavigationAction func(decision uintptr) uintptr
+	webkitNavigationActionGetRequest                  func(action uintptr) uintptr
+	webkitURIRequestGetURI                            func(req uintptr) uintptr
+	webkitPolicyDecisionIgnore                        func(decision uintptr)
+	webkitPolicyDecisionUse                           func(decision uintptr)
+
 	jscValueToString func(value uintptr) uintptr
 )
 
@@ -178,6 +184,7 @@ var (
 	messageHandlerFn uintptr
 	windowDestroyFn  uintptr
 	loadChangedFn    uintptr
+	decidePolicyFn   uintptr
 
 	gtkLib, glibLib uintptr
 )
@@ -235,8 +242,11 @@ type webview struct {
 	serve        contentFunc
 	schemeCB     uintptr
 
-	contentBase string
-	transient   *localServer
+	contentBase   string
+	contentOrigin string
+	transient     *localServer
+
+	security *viewSecurity
 }
 
 func dlopenFirst(names ...string) (uintptr, error) {
@@ -473,6 +483,11 @@ func ensureInit() error {
 		}
 
 		purego.RegisterLibFunc(&jscValueToString, jsc, "jsc_value_to_string")
+		purego.RegisterLibFunc(&webkitNavigationPolicyDecisionGetNavigationAction, webkit, "webkit_navigation_policy_decision_get_navigation_action")
+		purego.RegisterLibFunc(&webkitNavigationActionGetRequest, webkit, "webkit_navigation_action_get_request")
+		purego.RegisterLibFunc(&webkitURIRequestGetURI, webkit, "webkit_uri_request_get_uri")
+		purego.RegisterLibFunc(&webkitPolicyDecisionIgnore, webkit, "webkit_policy_decision_ignore")
+		purego.RegisterLibFunc(&webkitPolicyDecisionUse, webkit, "webkit_policy_decision_use")
 
 		if addr, e := purego.Dlsym(webkit, "webkit_web_view_set_background_color"); e == nil {
 			purego.RegisterFunc(&webkitWebViewSetBackgroundColor, addr)
@@ -509,6 +524,24 @@ func ensureInit() error {
 				}
 			}
 			return 0
+		})
+		decidePolicyFn = purego.NewCallback(func(_, decision, userData uintptr) uintptr {
+			w := lookupEngine(userData)
+			if w == nil {
+				return 0
+			}
+			uri := ""
+			if action := webkitNavigationPolicyDecisionGetNavigationAction(decision); action != 0 {
+				if req := webkitNavigationActionGetRequest(action); req != 0 {
+					uri = cString(webkitURIRequestGetURI(req))
+				}
+			}
+			if w.allowNavigation(uri, true) {
+				webkitPolicyDecisionUse(decision)
+			} else {
+				webkitPolicyDecisionIgnore(decision)
+			}
+			return 1
 		})
 	})
 	return initErr
@@ -636,6 +669,7 @@ func newView(v *View, serve contentFunc) (*webview, error) {
 		frameless:  !v.Frame,
 		bindings:   map[string]binding{},
 		serve:      serve,
+		security:   v.sec,
 	}
 	w.id = registerEngine(w)
 	err = w.initWindow(uintptr(v.window))
@@ -665,6 +699,14 @@ func newView(v *View, serve contentFunc) (*webview, error) {
 	if err != nil {
 		w.Destroy()
 		return nil, err
+	}
+	if w.contentBase != "" {
+		w.contentOrigin = originOf(w.contentBase)
+	} else if w.serve != nil {
+		w.contentOrigin = schemeName + "://"
+	}
+	if csp := viewCSP(v); csp != "" {
+		w.pushUserScript(buildCSPMetaScript(csp))
 	}
 	return w, nil
 }
@@ -699,12 +741,13 @@ func (w *webview) initWindow(window uintptr) error {
 	w.manager = webkitWebViewGetUserContentManager(w.webview)
 
 	gSignalConnectData(w.webview, "load-changed", loadChangedFn, w.id, 0, 0)
+	gSignalConnectData(w.webview, "decide-policy", decidePolicyFn, w.id, 0, 0)
 
 	gSignalConnectData(w.manager, "script-message-received::__webview__",
 		messageHandlerFn, w.id, 0, 0)
 	registerScriptHandler(w.manager, "__webview__")
 
-	w.pushUserScript(buildInitScript(bridgePostFn))
+	w.pushUserScript(buildInitScriptFor(bridgePostFn, w.sessionToken()))
 	return nil
 }
 
@@ -1344,6 +1387,11 @@ func (w *webview) Unmaximize() {
 }
 
 func (w *webview) BindBatch(batch []bindItem) error {
+	for _, item := range batch {
+		if err := w.authorizeBind(item.name); err != nil {
+			return err
+		}
+	}
 	prepared, live, err := stageBindings(batch)
 	if err != nil {
 		return err
@@ -1398,12 +1446,16 @@ func addUserScript(manager uintptr, src string) {
 
 func (w *webview) onMessage(body string) {
 	var m struct {
-		ID     string          `json:"id"`
-		Method string          `json:"method"`
-		Params json.RawMessage `json:"params"`
+		ID      string          `json:"id"`
+		Method  string          `json:"method"`
+		Params  json.RawMessage `json:"params"`
+		Session string          `json:"session"`
 	}
 	err := json.Unmarshal([]byte(body), &m)
 	if err != nil {
+		return
+	}
+	if !w.bridgeAllowed() {
 		return
 	}
 	switch m.Method {
@@ -1424,6 +1476,13 @@ func (w *webview) onMessage(body string) {
 	b, ok := w.bindings[m.Method]
 	w.mu.Unlock()
 	if !ok || b.kind != bindingFunc {
+		return
+	}
+	if !w.sessionOK(m.Session) {
+		return
+	}
+	if err := w.checkScope(m.Method, m.Params); err != nil {
+		w.resolve(m.ID, -1, err.Error())
 		return
 	}
 	w.calls.do(func() {

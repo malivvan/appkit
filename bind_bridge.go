@@ -69,7 +69,8 @@ const initBridgeTail = `)(message);
       this.post(JSON.stringify({
         id: id,
         method: method,
-        params: params
+        params: params,
+        session: window.__appkit_session__
       }));
       return promise;
     };
@@ -265,7 +266,19 @@ const initBridgeTail = `)(message);
 })()`
 
 func buildInitScript(postFn string) string {
-	return initBridgeHead + postFn + initBridgeTail + ";"
+	return buildInitScriptFor(postFn, "")
+}
+
+// buildInitScriptFor is buildInitScript with a per-view session token
+// embedded as window.__appkit_session__; the bridge sends it with every call
+// so a strict view can reject stale or foreign contexts.
+func buildInitScriptFor(postFn, session string) string {
+	head := initBridgeHead
+	if session != "" {
+		head = strings.Replace(head, "'use strict';",
+			"'use strict';\n  window.__appkit_session__ = "+jsonQuote(session)+";", 1)
+	}
+	return head + postFn + initBridgeTail + ";"
 }
 
 func buildBindScript(entries []binding) string {

@@ -540,6 +540,10 @@ type View struct {
 	// Debug opens the platform web inspector / developer tools for this view.
 	Debug bool
 
+	// Label names this view for Security capability matching (globbed against
+	// Capability.Windows). Empty derives a stable default ("view-N").
+	Label string
+
 	// FirstMouse lets a click reach this window while it is unfocused (macOS).
 	// Opt in deliberately: the default protects destructive UI from stray clicks.
 	FirstMouse bool
@@ -578,6 +582,10 @@ type View struct {
 	w *webview
 
 	app *App
+
+	// sec is the resolved security policy during view construction; cleared
+	// once the engine has built the view.
+	sec *viewSecurity
 }
 
 // State controls whether and how the window can be resized.
@@ -638,13 +646,25 @@ func (a *App) showInitialView(view *View) error {
 	if err := a.start(s); err != nil {
 		return err
 	}
+	sec, err := resolveViewSecurity(&cfg, view, atomic.AddUint64(&s.viewSeq, 1))
+	if err != nil {
+		return err
+	}
+	if err := checkMinimumWebViewVersion(cfg.Security); err != nil {
+		return err
+	}
+	view.sec = sec
 	view.app = a
 	w, err := newView(view, fsContentFunc(cfg.FS, view))
+	view.sec = nil
 	if err != nil {
 		view.app = nil
 		return err
 	}
 	view.w = w
+	if w.security == nil {
+		w.security = sec
+	}
 	fail := func(err error) error {
 		w.Close()
 		view.w = nil
@@ -652,8 +672,10 @@ func (a *App) showInitialView(view *View) error {
 		return err
 	}
 	w.eventsGlobal = cfg.Events
-	if err := w.installEvents(); err != nil {
-		return fail(err)
+	if sec.eventsAllowed() {
+		if err := w.installEvents(); err != nil {
+			return fail(err)
+		}
 	}
 	if err := applyBindings(w, cfg.Bind, cloneBinds(view.Bind)); err != nil {
 		return fail(err)

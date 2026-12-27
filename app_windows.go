@@ -10,6 +10,7 @@ import (
 	"image"
 	"image/draw"
 	"image/png"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
@@ -449,4 +450,19 @@ func quoteWindowsArg(s string) string {
 	}
 	b.WriteByte('"')
 	return b.String()
+}
+
+// platformWebViewVersion reads the installed WebView2 Runtime version from the
+// registry (the same EBWebView value used to locate the runtime).
+func platformWebViewVersion() string {
+	if err := ensureCOMInit(); err != nil {
+		return ""
+	}
+	for _, root := range []uintptr{hkeyLocalMachine, hkeyCurrentUser} {
+		val, err := readRegistryString(root, edgeClientStateKey, "EBWebView")
+		if err == nil && val != "" {
+			return filepath.Base(val)
+		}
+	}
+	return ""
 }

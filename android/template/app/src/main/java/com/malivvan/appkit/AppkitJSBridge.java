@@ -37,6 +37,10 @@ public class AppkitJSBridge {
      */
     @JavascriptInterface
     public String invoke(String message) {
+        if (!bridge.isOriginAllowed()) {
+            if (DEBUG) Log.w(TAG, "Rejected invoke from disallowed origin");
+            return "";
+        }
         if (DEBUG) Log.d(TAG, "Invoke called: " + message);
         return bridge.handleMessage(message);
     }
@@ -48,6 +52,10 @@ public class AppkitJSBridge {
      */
     @JavascriptInterface
     public void postMessage(final String message) {
+        if (!bridge.isOriginAllowed()) {
+            if (DEBUG) Log.w(TAG, "Rejected postMessage from disallowed origin");
+            return;
+        }
         bridge.handleMessage(message);
     }
 
@@ -61,6 +69,10 @@ public class AppkitJSBridge {
      */
     @JavascriptInterface
     public void invokeAsync(final String callbackId, final String payload) {
+        if (!bridge.isOriginAllowed()) {
+            if (DEBUG) Log.w(TAG, "Rejected invokeAsync from disallowed origin");
+            return;
+        }
         if (DEBUG) Log.d(TAG, "InvokeAsync called: " + payload);
 
         // Handle off the JS thread so we don't block the WebView.

@@ -449,3 +449,10 @@ func acquireInstanceLock(_ string, _ func([]string)) (*instanceGuard, error) {
 }
 
 func sendInstanceMessage(_ string, _ []string) error { return nil }
+
+// platformWebViewVersion asks the Java host for the installed Android System
+// WebView package version.
+func platformWebViewVersion() string {
+	v, _ := androidBridgeString("getWebViewVersion")
+	return v
+}

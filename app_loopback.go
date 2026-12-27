@@ -24,6 +24,7 @@ const localServerIdleTTL = 3 * time.Second
 type localServer struct {
 	ln   net.Listener
 	base string
+	csp  string
 
 	mu     sync.Mutex
 	conns  map[net.Conn]struct{}
@@ -32,6 +33,10 @@ type localServer struct {
 }
 
 func startLocalServer(serve contentFunc) (*localServer, string, error) {
+	return startLocalServerWithCSP(serve, "")
+}
+
+func startLocalServerWithCSP(serve contentFunc, csp string) (*localServer, string, error) {
 	if serve == nil {
 		return nil, "", errors.New("loopback server: nil resolver")
 	}
@@ -47,6 +52,7 @@ func startLocalServer(serve contentFunc) (*localServer, string, error) {
 	s := &localServer{
 		ln:    ln,
 		base:  fmt.Sprintf("http://localhost:%d", tcpAddr.Port),
+		csp:   csp,
 		conns: make(map[net.Conn]struct{}),
 	}
 	s.mu.Lock()
@@ -232,6 +238,12 @@ func (s *localServer) writeResponse(conn net.Conn, status int, mime string, body
 	header = append(header, headerCORP...)
 	header = append(header, ": "...)
 	header = append(header, valSameOrigin...)
+	if s.csp != "" {
+		header = append(header, "\r\n"...)
+		header = append(header, headerCSP...)
+		header = append(header, ": "...)
+		header = append(header, s.csp...)
+	}
 	header = append(header, "\r\nConnection: close\r\n\r\n"...)
 	if len(body) > 0 && !head {
 		// Write header and body in one vectored write so the page gets the

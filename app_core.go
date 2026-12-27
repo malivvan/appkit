@@ -33,6 +33,11 @@ type App struct {
 	// Debug enables the platform web inspector for every view.
 	Debug bool
 
+	// Security configures the optional hardening surface: CSP, default-deny
+	// per-window capabilities, native navigation/origin policy, argument
+	// scopes, and the minimum WebView version. See Security for details.
+	Security Security
+
 	// Events renames the page-side events global (default "events").
 	Events string
 
@@ -69,17 +74,18 @@ type App struct {
 }
 
 type appSetup struct {
-	Name   string
-	Exit   bool
-	Tray   *tray.Config
-	Icon   []byte
-	ID     string
-	Exec   func(args []string)
-	FS     fs.FS
-	HTTP   bool
-	Debug  bool
-	Events string
-	Bind   map[string]any
+	Name     string
+	Exit     bool
+	Tray     *tray.Config
+	Icon     []byte
+	ID       string
+	Exec     func(args []string)
+	FS       fs.FS
+	HTTP     bool
+	Debug    bool
+	Events   string
+	Bind     map[string]any
+	Security Security
 }
 
 type appRuntime struct {
@@ -97,21 +103,24 @@ type appRuntime struct {
 
 	viewsMu sync.Mutex
 	views   map[*View]bool
+
+	viewSeq uint64
 }
 
 func snapshotSetup(a *App) appSetup {
 	return appSetup{
-		Name:   a.Name,
-		Exit:   a.Exit,
-		Tray:   a.Tray,
-		Icon:   a.Icon,
-		ID:     a.ID,
-		Exec:   a.Exec,
-		FS:     a.FS,
-		HTTP:   a.HTTP,
-		Debug:  a.Debug || debugFromEnv(),
-		Events: a.Events,
-		Bind:   a.Bind,
+		Name:     a.Name,
+		Exit:     a.Exit,
+		Tray:     a.Tray,
+		Icon:     a.Icon,
+		ID:       a.ID,
+		Exec:     a.Exec,
+		FS:       a.FS,
+		HTTP:     a.HTTP,
+		Debug:    a.Debug || debugFromEnv(),
+		Events:   a.Events,
+		Bind:     a.Bind,
+		Security: a.Security,
 	}
 }
 

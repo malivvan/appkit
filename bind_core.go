@@ -397,6 +397,9 @@ func applyBindings(w bindSink, appBinds, viewBinds map[string]any) error {
 	if err != nil {
 		return err
 	}
+	if ss, ok := w.(interface{ securityPolicy() *viewSecurity }); ok {
+		binds, unbinds = filterBindingsForSecurity(ss.securityPolicy(), binds, unbinds)
+	}
 	if len(binds) > 0 {
 		if bw, ok := w.(bindBatchSink); ok {
 			if err := bw.BindBatch(binds); err != nil {
