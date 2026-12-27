@@ -50,3 +50,19 @@ func TestMainActivityMatchesDesktopFontMetrics(t *testing.T) {
 		}
 	}
 }
+
+// TestMainActivityZoomMatchesDesktop guards desktop rendering parity: Android
+// WebView disables built-in zoom (pinch) by default while the desktop backends
+// allow zooming, and the on-screen zoom controls are deprecated on Android.
+func TestMainActivityZoomMatchesDesktop(t *testing.T) {
+	src := readMainActivityTemplate(t)
+	for _, want := range []string{
+		"settings.setSupportZoom(true)",
+		"settings.setBuiltInZoomControls(true)",
+		"settings.setDisplayZoomControls(false)",
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("MainActivity must call %s to match desktop zoom behaviour", want)
+		}
+	}
+}

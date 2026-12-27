@@ -169,6 +169,11 @@ public class MainActivity extends AppCompatActivity {
         settings.setMinimumLogicalFontSize(1);
         settings.setDefaultFontSize(16);
         settings.setDefaultFixedFontSize(13);
+        // Match the desktop WebViews' zoom support: pinch zoom is available
+        // (as on WebView2/WebKitGTK) with no on-screen zoom controls overlay.
+        settings.setSupportZoom(true);
+        settings.setBuiltInZoomControls(true);
+        settings.setDisplayZoomControls(false);
         settings.setRenderPriority(WebSettings.RenderPriority.HIGH);
 
         // Enable debugging in debug builds
