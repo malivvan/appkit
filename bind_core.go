@@ -27,8 +27,8 @@ const (
 type binding struct {
 	name     string
 	kind     bindingKind
-	fn       func(id, req string) (any, error)
-	set      func(id, req string) (any, error)
+	fn       func(id string, params json.RawMessage) (any, error)
+	set      func(id string, params json.RawMessage) (any, error)
 	settable bool
 	gettable bool
 	value    string
@@ -185,11 +185,13 @@ func newBindings(name string, vals ...any) ([]binding, error) {
 }
 
 // wrapBinding adapts an arbitrary Go function into the bridge's uniform
-// (id, req) -> (any, error) form: JSON arguments are decoded per parameter and
-// the return value is normalised to none / value / error / value+error.
+// (id, params) -> (any, error) form: JSON arguments are decoded per parameter
+// and the return value is normalised to none / value / error / value+error.
+// params is passed as json.RawMessage straight from the message decode, so a
+// call never copies its argument payload to a string and back.
 //
 //nolint:cyclop,funlen // reflection over the caller's signature is inherently branchy; splitting it would scatter the single validation path.
-func wrapBinding(f any) (func(id, req string) (any, error), error) {
+func wrapBinding(f any) (func(id string, params json.RawMessage) (any, error), error) {
 	v := reflect.ValueOf(f)
 	if v.Kind() != reflect.Func {
 		return nil, errors.New("only functions can be bound")
@@ -220,9 +222,9 @@ func wrapBinding(f any) (func(id, req string) (any, error), error) {
 		}
 	}
 
-	fn := func(_, req string) (any, error) {
+	fn := func(_ string, req json.RawMessage) (any, error) {
 		var rawArgs []json.RawMessage
-		err := json.Unmarshal([]byte(req), &rawArgs)
+		err := json.Unmarshal(req, &rawArgs)
 		if err != nil {
 			return nil, err
 		}
@@ -325,24 +327,41 @@ func reportBindFailure(params json.RawMessage) {
 	log.Printf("appkit: live bind/unbind of %q failed on the page: %s", r.Name, r.Error)
 }
 
+// workQueue runs submitted tasks one at a time, in submission order. A single
+// reusable worker drains the queue instead of spawning a goroutine (and a
+// completion channel) per call, so a burst of page->Go calls churns no
+// goroutines while keeping the serial ordering contract.
 type workQueue struct {
-	mu   sync.Mutex
-	prev chan struct{}
+	mu     sync.Mutex
+	tasks  []func()
+	worker bool
 }
 
 func (q *workQueue) do(fn func()) {
 	q.mu.Lock()
-	prev := q.prev
-	done := make(chan struct{})
-	q.prev = done
+	q.tasks = append(q.tasks, fn)
+	if !q.worker {
+		q.worker = true
+		go q.drain()
+	}
 	q.mu.Unlock()
-	go func() {
-		if prev != nil {
-			<-prev
+}
+
+func (q *workQueue) drain() {
+	for {
+		q.mu.Lock()
+		if len(q.tasks) == 0 {
+			q.worker = false
+			q.tasks = nil // drop the backing array and its function references
+			q.mu.Unlock()
+			return
 		}
-		defer close(done)
+		fn := q.tasks[0]
+		q.tasks[0] = nil
+		q.tasks = q.tasks[1:]
+		q.mu.Unlock()
 		fn()
-	}()
+	}
 }
 
 type bindSink interface {

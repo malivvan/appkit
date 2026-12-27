@@ -123,20 +123,24 @@ func (e *events) Off(name string) {
 
 func (e *events) Emit(name string, data ...any) error {
 	raw := make([]json.RawMessage, len(data))
-	parts := make([]string, len(data))
+	var payload strings.Builder
+	payload.WriteByte('[')
 	for i := range data {
 		b, err := json.Marshal(data[i])
 		if err != nil {
 			return fmt.Errorf("appkit: encode event %q argument %d: %w", name, i, err)
 		}
 		raw[i] = b
-		parts[i] = string(b)
+		if i > 0 {
+			payload.WriteByte(',')
+		}
+		payload.Write(b)
 	}
+	payload.WriteByte(']')
 
 	e.dispatch(name, raw)
 
-	payload := "[" + strings.Join(parts, ",") + "]"
-	js := "(function(){var g=window." + e.global + ";if(g&&g._dispatch){g._dispatch(" + jsonQuote(name) + "," + payload + ");}})()"
+	js := "(function(){var g=window." + e.global + ";if(g&&g._dispatch){g._dispatch(" + jsonQuote(name) + "," + payload.String() + ");}})()"
 	e.w.Dispatch(func() { e.w.Eval(js) })
 	return nil
 }

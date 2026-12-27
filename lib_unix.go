@@ -1427,14 +1427,13 @@ func (w *webview) onMessage(body string) {
 		return
 	}
 	w.calls.do(func() {
-		status, result := callBinding(b.fn, m.ID, string(m.Params))
+		status, result := callBinding(b.fn, m.ID, m.Params)
 		w.resolve(m.ID, status, result)
 	})
 }
 
 func (w *webview) resolve(id string, status int, resultJSON string) {
-	js := fmt.Sprintf("window.__webview__.onReply(%s, %d, %s)",
-		jsonQuote(id), status, jsonQuote(resultJSON))
+	js := replyScript(id, status, resultJSON)
 	dispatchMain(func() { w.Eval(js) })
 }
 

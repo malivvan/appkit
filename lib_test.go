@@ -1,6 +1,7 @@
 package appkit
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -32,7 +33,7 @@ func TestMakeFuncWrapperNoReturn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	val, err := fn("id", `["hello"]`)
+	val, err := fn("id", json.RawMessage(`["hello"]`))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -46,7 +47,7 @@ func TestMakeFuncWrapperReturnsValue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	val, err := fn("id", `[3, 4]`)
+	val, err := fn("id", json.RawMessage(`[3, 4]`))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -60,7 +61,7 @@ func TestMakeFuncWrapperReturnsError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = fn("id", `[]`)
+	_, err = fn("id", json.RawMessage(`[]`))
 	if err == nil || err.Error() != "boom" {
 		t.Fatalf("expected 'boom' error, got %v", err)
 	}
@@ -71,7 +72,7 @@ func TestMakeFuncWrapperReturnsNilError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	val, err := fn("id", `[]`)
+	val, err := fn("id", json.RawMessage(`[]`))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -85,7 +86,7 @@ func TestMakeFuncWrapperReturnsValueAndNilError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	val, err := fn("id", `[21]`)
+	val, err := fn("id", json.RawMessage(`[21]`))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -105,12 +106,12 @@ func TestMakeFuncWrapperReturnsValueAndError(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err = fn("id", `[-1]`)
+	_, err = fn("id", json.RawMessage(`[-1]`))
 	if err == nil || err.Error() != "negative" {
 		t.Fatalf("expected 'negative', got %v", err)
 	}
 
-	val, err := fn("id", `[5]`)
+	val, err := fn("id", json.RawMessage(`[5]`))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -124,7 +125,7 @@ func TestMakeFuncWrapperArgMismatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = fn("id", `[1]`)
+	_, err = fn("id", json.RawMessage(`[1]`))
 	if err == nil {
 		t.Fatal("expected error for argument mismatch")
 	}
@@ -135,7 +136,7 @@ func TestMakeFuncWrapperBadJSON(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = fn("id", `not json`)
+	_, err = fn("id", json.RawMessage(`not json`))
 	if err == nil {
 		t.Fatal("expected error for bad JSON")
 	}
@@ -152,7 +153,7 @@ func TestMakeFuncWrapperVariadic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	val, err := fn("id", `[1, 2, 3]`)
+	val, err := fn("id", json.RawMessage(`[1, 2, 3]`))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -171,7 +172,7 @@ func TestMakeFuncWrapperReturnsStruct(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	val, err := fn("id", `["Alice"]`)
+	val, err := fn("id", json.RawMessage(`["Alice"]`))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -189,7 +190,7 @@ func TestCallAndMarshalRecoversPanic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	status, result := callBinding(fn, "id", `[]`)
+	status, result := callBinding(fn, "id", json.RawMessage(`[]`))
 	if status != -1 {
 		t.Fatalf("status = %d, want -1", status)
 	}

@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"syscall"
+	"unicode/utf8"
 	"unsafe"
 
 	"github.com/malivvan/purego"
@@ -1151,13 +1152,13 @@ func (w *webview) onMessage(body string) {
 		return
 	}
 	w.calls.do(func() {
-		status, result := callBinding(b.fn, m.ID, string(m.Params))
+		status, result := callBinding(b.fn, m.ID, m.Params)
 		w.resolve(m.ID, status, result)
 	})
 }
 
 func (w *webview) resolve(id string, status int, resultJSON string) {
-	js := fmt.Sprintf("window.__webview__.onReply(%s, %d, %s)", jsonQuote(id), status, jsonQuote(resultJSON))
+	js := replyScript(id, status, resultJSON)
 	w.Dispatch(func() { w.Eval(js) })
 }
 
@@ -1170,7 +1171,22 @@ func wideToString(p uintptr) string {
 	for *(*uint16)(unsafe.Add(base, uintptr(n)*2)) != 0 {
 		n++
 	}
-	return string(utf16Decode(unsafe.Slice((*uint16)(base), n)))
+	u := unsafe.Slice((*uint16)(base), n)
+	// Encode UTF-8 straight from the UTF-16 buffer (one allocation instead of
+	// an intermediate []rune), expanding surrogate pairs as we go.
+	out := make([]byte, 0, n)
+	for i := 0; i < len(u); i++ {
+		c := u[i]
+		var r rune
+		if c >= 0xD800 && c < 0xDC00 && i+1 < len(u) {
+			r = (rune(c-0xD800)<<10 | rune(u[i+1]-0xDC00)) + 0x10000
+			i++
+		} else {
+			r = rune(c)
+		}
+		out = utf8.AppendRune(out, r)
+	}
+	return string(out)
 }
 
 func utf16Decode(u []uint16) []rune {

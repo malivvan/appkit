@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -283,7 +284,7 @@ func buildBindScript(entries []binding) string {
 	return b.String()
 }
 
-func accessorKey(side func(id, req string) (any, error), name string, isGet bool) string {
+func accessorKey(side func(id string, params json.RawMessage) (any, error), name string, isGet bool) string {
 	if side == nil {
 		return ""
 	}
@@ -359,7 +360,7 @@ func joinScripts(scripts ...string) string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
-func callBinding(fn func(id, req string) (any, error), id, req string) (status int, result string) {
+func callBinding(fn func(id string, params json.RawMessage) (any, error), id string, params json.RawMessage) (status int, result string) {
 	defer func() {
 		r := recover()
 		if r != nil {
@@ -368,7 +369,7 @@ func callBinding(fn func(id, req string) (any, error), id, req string) (status i
 		}
 	}()
 
-	resultValue, err := fn(id, req)
+	resultValue, err := fn(id, params)
 	if err != nil {
 		return -1, jsonQuote(err.Error())
 	}
@@ -378,6 +379,14 @@ func callBinding(fn func(id, req string) (any, error), id, req string) (status i
 		return -1, jsonQuote(e.Error())
 	}
 	return 0, string(data)
+}
+
+// replyScript builds the JS that settles one pending bridge promise. Every
+// backend resolves replies with the same script; building it by concatenation
+// avoids fmt's reflection overhead on each Go->JS response.
+func replyScript(id string, status int, resultJSON string) string {
+	return "window.__webview__.onReply(" + jsonQuote(id) + ", " +
+		strconv.Itoa(status) + ", " + jsonQuote(resultJSON) + ")"
 }
 
 func jsonQuote(msg string) string {

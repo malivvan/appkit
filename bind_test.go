@@ -1,6 +1,7 @@
 package appkit
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -343,7 +344,7 @@ func FuzzMakeFuncWrapperArgDecode(f *testing.F) {
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, raw string) {
-		_, _ = wrapper("", raw)
+		_, _ = wrapper("", json.RawMessage(raw))
 	})
 }
 
@@ -416,7 +417,7 @@ func TestJoinedScriptsAreStatementSafe(t *testing.T) {
 		buildEventsScript("events"),
 		buildBindScript([]binding{{
 			name: "api.ping", kind: bindingFunc, gettable: true,
-			fn: func(id, req string) (any, error) { return "pong", nil },
+			fn: func(id string, params json.RawMessage) (any, error) { return "pong", nil },
 		}}),
 	}
 	cases := map[string]string{
