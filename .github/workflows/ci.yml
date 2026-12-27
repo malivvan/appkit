@@ -25,7 +25,12 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
-          go-version-file: go.mod
+          # cmd/ is its own module with a higher go directive than the root;
+          # use it so both modules build and test under one toolchain.
+          go-version-file: cmd/go.mod
+          cache-dependency-path: |
+            go.sum
+            cmd/go.sum
 
       - name: gofmt check
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
@@ -189,7 +194,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
-          go-version-file: go.mod
+          go-version-file: cmd/go.mod
           cache-dependency-path: |
             go.sum
             cmd/go.sum
@@ -250,7 +255,10 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
-          go-version-file: go.mod
+          go-version-file: cmd/go.mod
+          cache-dependency-path: |
+            go.sum
+            cmd/go.sum
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
