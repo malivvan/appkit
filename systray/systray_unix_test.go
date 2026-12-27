@@ -1,6 +1,6 @@
 //go:build (linux || freebsd || netbsd) && !android
 
-package tray
+package systray
 
 import (
 	"bytes"

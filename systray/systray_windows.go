@@ -1,4 +1,4 @@
-package tray
+package systray
 
 import (
 	"errors"
@@ -193,17 +193,17 @@ func ensureInit() error {
 	initOnce.Do(func() {
 		user32, err := syscall.LoadLibrary("user32.dll")
 		if err != nil {
-			initErr = fmt.Errorf("tray: load user32.dll: %w", err)
+			initErr = fmt.Errorf("systray: load user32.dll: %w", err)
 			return
 		}
 		shell32, err := syscall.LoadLibrary("shell32.dll")
 		if err != nil {
-			initErr = fmt.Errorf("tray: load shell32.dll: %w", err)
+			initErr = fmt.Errorf("systray: load shell32.dll: %w", err)
 			return
 		}
 		kernel32, err := syscall.LoadLibrary("kernel32.dll")
 		if err != nil {
-			initErr = fmt.Errorf("tray: load kernel32.dll: %w", err)
+			initErr = fmt.Errorf("systray: load kernel32.dll: %w", err)
 			return
 		}
 
@@ -213,7 +213,7 @@ func ensureInit() error {
 			}
 			addr, e := syscall.GetProcAddress(lib, name)
 			if e != nil {
-				initErr = fmt.Errorf("tray: resolve %s: %w", name, e)
+				initErr = fmt.Errorf("systray: resolve %s: %w", name, e)
 				return
 			}
 			purego.RegisterFunc(p, addr)
@@ -258,7 +258,7 @@ func ensureInit() error {
 		}
 		wc.cbSize = uint32(unsafe.Sizeof(wc))
 		if registerClassExW(&wc) == 0 {
-			initErr = errors.New("tray: RegisterClassExW failed")
+			initErr = errors.New("systray: RegisterClassExW failed")
 		}
 	})
 	return initErr
@@ -428,7 +428,7 @@ func set(id string, icon []byte, cfg Config) error {
 		mu.Lock()
 		running = false
 		mu.Unlock()
-		return errors.New("tray: CreateWindowExW failed")
+		return errors.New("systray: CreateWindowExW failed")
 	}
 
 	mu.Lock()
@@ -563,7 +563,7 @@ func remove() { detachTray() }
 
 func hiconFromPNG(png []byte) (uintptr, error) {
 	if len(png) == 0 {
-		return 0, errors.New("tray: empty PNG data")
+		return 0, errors.New("systray: empty PNG data")
 	}
 	cx := getSystemMetrics(smCXSmIcon)
 	cy := getSystemMetrics(smCYSmIcon)
@@ -575,7 +575,7 @@ func hiconFromPNG(png []byte) (uintptr, error) {
 	}
 	h := createIconFromResourceEx(&png[0], uint32(len(png)), 1, 0x00030000, cx, cy, lrDefaultColor)
 	if h == 0 {
-		return 0, fmt.Errorf("tray: CreateIconFromResourceEx failed for %d-byte PNG", len(png))
+		return 0, fmt.Errorf("systray: CreateIconFromResourceEx failed for %d-byte PNG", len(png))
 	}
 	return h, nil
 }

@@ -23,7 +23,7 @@ import (
 
 	"github.com/atotto/clipboard"
 	"github.com/malivvan/appkit/notify"
-	"github.com/malivvan/appkit/tray"
+	"github.com/malivvan/appkit/systray"
 )
 
 // App is the application: declarative configuration plus a lazily-created
@@ -67,7 +67,7 @@ type App struct {
 	Exit bool
 
 	// Tray installs a tray icon and menu for the duration of Wait.
-	Tray *tray.Config
+	Tray *systray.Config
 
 	scopeOnce sync.Once
 	scope     *appRuntime
@@ -76,7 +76,7 @@ type App struct {
 type appSetup struct {
 	Name     string
 	Exit     bool
-	Tray     *tray.Config
+	Tray     *systray.Config
 	Icon     []byte
 	ID       string
 	Exec     func(args []string)
@@ -225,10 +225,10 @@ func (a *App) Wait() error {
 		return err
 	}
 	if s.cfg.Tray != nil {
-		if err := tray.Set(s.cfg.ID, s.trayIconForWait(), *s.cfg.Tray); err != nil {
-			return fmt.Errorf("appkit: tray: %w", err)
+		if err := systray.Set(s.cfg.ID, s.trayIconForWait(), *s.cfg.Tray); err != nil {
+			return fmt.Errorf("appkit: systray: %w", err)
 		}
-		defer tray.Remove()
+		defer systray.Remove()
 	}
 	s.pumping.Store(true)
 	for atomic.LoadInt32(&s.exitFlag) == 0 {

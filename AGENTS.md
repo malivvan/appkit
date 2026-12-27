@@ -13,7 +13,7 @@ the contract: follow it unless a change explicitly and deliberately rewrites it.
    the Android build tool, never on the host.
 2. **Root `*.go` files are prefixed `app_`, `lib_`, `bind_`, or `view_`.** No
    exceptions: a new root file must pick a prefix, and the package doc lives on
-   `app_core.go`. Subpackages (`dialog/`, `notify/`, `tray/`, `demo/`) are not
+   `app_core.go`. Subpackages (`dialog/`, `notify/`, `systray/`, `demo/`) are not
    subject to this.
 3. **Verify the build matrix before submitting.** At minimum `GOOS=windows
    GOARCH=amd64`, `GOOS=darwin GOARCH=amd64`, `GOOS=linux GOARCH=arm64`, plus the
@@ -114,7 +114,7 @@ the contract: follow it unless a change explicitly and deliberately rewrites it.
   bridge section). `--selftest` drives a real desktop view (headless via
   `xvfb-run -a`); on Android desktop-only sections hide themselves and the UI
   adapts to touch/safe areas.
-- `tray/`, `notify/`, `dialog/` - companion packages, each with its own `demo/`.
+- `systray/`, `notify/`, `dialog/` - companion packages, each with its own `demo/`.
 - `bench/` - manual startup-breakdown and memory-soak measurement procedures
   plus the recorded Go IPC benchmark baseline.
 

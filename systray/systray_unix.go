@@ -1,6 +1,6 @@
 //go:build (linux || freebsd || netbsd) && !android
 
-package tray
+package systray
 
 import (
 	"bytes"
@@ -155,7 +155,7 @@ func bounds() (x, y, w, h int) { return 0, 0, 0, 0 }
 func (t *linuxTray) create(id string, icon []byte, cfg Config) error {
 	conn, err := dbus.ConnectSessionBus()
 	if err != nil {
-		return fmt.Errorf("tray: connect to session bus: %w", err)
+		return fmt.Errorf("systray: connect to session bus: %w", err)
 	}
 	t.conn = conn
 
@@ -163,11 +163,11 @@ func (t *linuxTray) create(id string, icon []byte, cfg Config) error {
 	reply, err := conn.RequestName(t.busName, dbus.NameFlagDoNotQueue)
 	if err != nil {
 		_ = conn.Close()
-		return fmt.Errorf("tray: request bus name %s: %w", t.busName, err)
+		return fmt.Errorf("systray: request bus name %s: %w", t.busName, err)
 	}
 	if reply != dbus.RequestNameReplyPrimaryOwner {
 		_ = conn.Close()
-		return fmt.Errorf("tray: bus name %s already taken (reply=%d)", t.busName, reply)
+		return fmt.Errorf("systray: bus name %s already taken (reply=%d)", t.busName, reply)
 	}
 
 	sniID := id
@@ -177,7 +177,7 @@ func (t *linuxTray) create(id string, icon []byte, cfg Config) error {
 	sniSvc := &sniService{tray: t}
 	if err := conn.Export(sniSvc, sniPath, sniInterface); err != nil {
 		_ = conn.Close()
-		return fmt.Errorf("tray: export SNI service: %w", err)
+		return fmt.Errorf("systray: export SNI service: %w", err)
 	}
 	sniProps, err := prop.Export(conn, sniPath, prop.Map{
 		sniInterface: {
@@ -196,7 +196,7 @@ func (t *linuxTray) create(id string, icon []byte, cfg Config) error {
 	})
 	if err != nil {
 		_ = conn.Close()
-		return fmt.Errorf("tray: export SNI properties: %w", err)
+		return fmt.Errorf("systray: export SNI properties: %w", err)
 	}
 	t.props = sniProps
 
@@ -237,13 +237,13 @@ func (t *linuxTray) create(id string, icon []byte, cfg Config) error {
 	})
 	if err := conn.Export(sniIntro, sniPath, "org.freedesktop.DBus.Introspectable"); err != nil {
 		_ = conn.Close()
-		return fmt.Errorf("tray: export SNI introspection: %w", err)
+		return fmt.Errorf("systray: export SNI introspection: %w", err)
 	}
 
 	menuSvc := &dbusMenuService{tray: t}
 	if err := conn.Export(menuSvc, menuPath, menuInterface); err != nil {
 		_ = conn.Close()
-		return fmt.Errorf("tray: export dbusmenu service: %w", err)
+		return fmt.Errorf("systray: export dbusmenu service: %w", err)
 	}
 	menuPropMap, err := prop.Export(conn, menuPath, prop.Map{
 		menuInterface: {
@@ -255,7 +255,7 @@ func (t *linuxTray) create(id string, icon []byte, cfg Config) error {
 	})
 	if err != nil {
 		_ = conn.Close()
-		return fmt.Errorf("tray: export dbusmenu properties: %w", err)
+		return fmt.Errorf("systray: export dbusmenu properties: %w", err)
 	}
 	t.menuProps = menuPropMap
 
@@ -315,7 +315,7 @@ func (t *linuxTray) create(id string, icon []byte, cfg Config) error {
 	})
 	if err := conn.Export(menuIntro, menuPath, "org.freedesktop.DBus.Introspectable"); err != nil {
 		_ = conn.Close()
-		return fmt.Errorf("tray: export dbusmenu introspection: %w", err)
+		return fmt.Errorf("systray: export dbusmenu introspection: %w", err)
 	}
 
 	go t.watchWatcherRestart()
@@ -338,7 +338,7 @@ func (t *linuxTray) create(id string, icon []byte, cfg Config) error {
 	}
 
 	if err := t.registerWithWatcher(); err != nil {
-		fmt.Fprintf(os.Stderr, "tray: initial watcher registration failed (will retry): %v\n", err)
+		fmt.Fprintf(os.Stderr, "systray: initial watcher registration failed (will retry): %v\n", err)
 	}
 	return nil
 }

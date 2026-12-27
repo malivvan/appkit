@@ -18,7 +18,7 @@ import (
 	"unsafe"
 
 	"github.com/malivvan/appkit/dialog"
-	"github.com/malivvan/appkit/tray"
+	"github.com/malivvan/appkit/systray"
 )
 
 func uniqueID(name string) string {
@@ -26,7 +26,7 @@ func uniqueID(name string) string {
 }
 
 func TestSnapshotConfigCarriesTray(t *testing.T) {
-	cfg := &tray.Config{Tooltip: "snapshot-test"}
+	cfg := &systray.Config{Tooltip: "snapshot-test"}
 	got := snapshotSetup(&App{Name: "snapshot-test", Tray: cfg})
 	if got.Tray != cfg {
 		t.Fatalf("snapshot Tray = %v, want the committed config pointer", got.Tray)

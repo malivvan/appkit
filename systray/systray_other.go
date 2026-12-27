@@ -1,6 +1,6 @@
 //go:build android || (!darwin && !windows && !linux && !freebsd && !netbsd)
 
-package tray
+package systray
 
 func set(_ string, _ []byte, _ Config) error { return ErrUnsupported }
 

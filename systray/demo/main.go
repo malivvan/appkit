@@ -12,18 +12,18 @@ import (
 	"os"
 
 	"github.com/malivvan/appkit/notify"
-	"github.com/malivvan/appkit/tray"
+	"github.com/malivvan/appkit/systray"
 )
 
 func main() {
 	icon := generateIcon(22, color.RGBA{R: 0, G: 180, B: 80, A: 255})
 
-	cfg := tray.Config{
+	cfg := systray.Config{
 		Tooltip:       "appkit tray test",
 		OnClick:       func() { fmt.Println("Left click!") },
 		OnDoubleClick: func() { fmt.Println("Double click!") },
 		OnRightClick:  func() { fmt.Println("Right click!") },
-		Items: []tray.Item{
+		Items: []systray.Item{
 			{Label: "Hello", OnClick: func() { fmt.Println("Hello clicked!") }},
 			{Label: "Show Notification", OnClick: func() {
 				fmt.Println("Sending notification...")
@@ -32,7 +32,7 @@ func main() {
 				}
 			}},
 			{Separator: true},
-			{Label: "More...", Submenu: []tray.Item{
+			{Label: "More...", Submenu: []systray.Item{
 				{Label: "Sub Item 1", OnClick: func() { fmt.Println("Sub 1") }},
 				{Label: "Sub Item 2", OnClick: func() { fmt.Println("Sub 2") }},
 			}},
@@ -41,8 +41,8 @@ func main() {
 			}},
 			{Separator: true},
 			{Label: "Quit", OnClick: func() {
-				fmt.Println("Quit clicked, removing tray...")
-				tray.Stop()
+				fmt.Println("Quit clicked, removing systray...")
+				systray.Stop()
 				os.Exit(0)
 			}},
 		},
@@ -50,7 +50,7 @@ func main() {
 
 	fmt.Println("Tray running. Right-click the tray icon for the menu.")
 	fmt.Println("Click Quit to exit.")
-	if err := tray.Run("appkit-tray-demo", icon, cfg); err != nil {
+	if err := systray.Run("appkit-tray-demo", icon, cfg); err != nil {
 		fmt.Println("Run error:", err)
 	}
 }

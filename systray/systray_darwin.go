@@ -1,4 +1,4 @@
-package tray
+package systray
 
 import (
 	"fmt"
@@ -55,7 +55,7 @@ func sel(name string) objc.SEL {
 func class(name string) objc.ID {
 	c := objc.GetClass(name)
 	if c == 0 {
-		panic(fmt.Sprintf("tray: objc class %q not found", name))
+		panic(fmt.Sprintf("systray: objc class %q not found", name))
 	}
 	return objc.ID(c)
 }
@@ -72,7 +72,7 @@ func ensureInit() error {
 		} {
 			_, err := purego.Dlopen(fw, purego.RTLD_LAZY|purego.RTLD_GLOBAL)
 			if err != nil {
-				initErr = fmt.Errorf("tray: load %s: %w", fw, err)
+				initErr = fmt.Errorf("systray: load %s: %w", fw, err)
 				return
 			}
 		}
@@ -134,7 +134,7 @@ func ensureInit() error {
 				},
 			})
 		if err != nil {
-			initErr = fmt.Errorf("tray: register target class: %w", err)
+			initErr = fmt.Errorf("systray: register target class: %w", err)
 		}
 	})
 	return initErr

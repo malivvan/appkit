@@ -266,7 +266,7 @@ Settings are frozen on the first method call (`Show`, `Wait`, `Backend`, ...).
 | `Security` | `Security` | Opt-in CSP, capability, navigation and engine-version policy (see [Security](#security)). |
 | `Events` | `string` | Rename the page-side events global (default `events`). |
 | `Bind` | `map[string]any` | App-wide bindings installed in every view. |
-| `Tray` | `*tray.Config` | Tray icon and menu installed for the duration of `Wait`. |
+| `Tray` | `*systray.Config` | Tray icon and menu installed for the duration of `Wait`. |
 | `Icon` | `[]byte` | App icon as PNG bytes (defaults to the built-in `app.png`). |
 | `Exec` | `func(args []string)` | Enables single-instance mode: later launches forward their arguments and exit. |
 
@@ -693,26 +693,26 @@ Declarative tray/menu bar icon. `App.Tray` is installed for the duration of
 `App.Wait`:
 
 ```go
-app.Tray = &tray.Config{
+app.Tray = &systray.Config{
 	Tooltip: "My App",
 	OnClick: func() { view.Show() },
-	Items: []tray.Item{
+	Items: []systray.Item{
 		{Label: "Show", OnClick: func() { view.Show(); view.Focus(true) }},
 		{Label: "Hide", OnClick: func() { view.Hide() }},
 		{Separator: true},
 		{Label: "Auto-start", Checkbox: true, Checked: true, OnClick: toggleAutostart},
-		{Label: "More", Submenu: []tray.Item{{Label: "Quit", OnClick: app.Quit}}},
+		{Label: "More", Submenu: []systray.Item{{Label: "Quit", OnClick: app.Quit}}},
 	},
 }
 ```
 
-`tray.Config` also has `Title`, `OnDoubleClick`, `OnRightClick`; `tray.Item`
+`systray.Config` also has `Title`, `OnDoubleClick`, `OnRightClick`; `systray.Item`
 has `Label`, `Icon []byte`, `Checkbox`, `Checked`, `Disabled`, `Separator`,
-`Submenu`, `OnClick`. For manual control use `tray.Set(id, icon, cfg)`,
-`tray.Run(...)`, `tray.Stop()`, `tray.Remove()`, `tray.Bounds()`. Linux uses
+`Submenu`, `OnClick`. For manual control use `systray.Set(id, icon, cfg)`,
+`systray.Run(...)`, `systray.Stop()`, `systray.Remove()`, `systray.Bounds()`. Linux uses
 D-Bus StatusNotifierItem, so it works on every freedesktop desktop. Only one
-tray per process: a second `Set`/`Run` returns `tray.ErrAlreadyRunning`;
-unsupported platforms return `tray.ErrUnsupported`.
+tray per process: a second `Set`/`Run` returns `systray.ErrAlreadyRunning`;
+unsupported platforms return `systray.ErrUnsupported`.
 
 ### Single instance
 
@@ -982,7 +982,7 @@ defer unreg()
 ### Native menus
 
 `github.com/malivvan/appkit/menu` installs native application menus. It is purego
-(no cgo); ported from `glaze/menu`. The item model mirrors `tray.Item`.
+(no cgo); ported from `glaze/menu`. The item model mirrors `systray.Item`.
 
 ```go
 import "github.com/malivvan/appkit/menu"
@@ -1600,7 +1600,7 @@ make bench                # headless Go IPC benchmarks (smoke: -benchtime=1x)
 go test -run TestBridgeJSMicroBench -v .  # Node bridge micro-benchmark (needs node)
 ```
 
-Standalone subpackage demos live in `tray/demo`, `notify/demo`, and
+Standalone subpackage demos live in `systray/demo`, `notify/demo`, and
 `dialog/demo`. `make all` runs build, vet, tests, the import check, the
 cross-build matrix, the Android tooling build, the `cmd` module checks, and the
 JS-parsing check (requires Node). Other useful targets: `make test-short`,
@@ -1675,7 +1675,7 @@ make cmd-build cmd-vet cmd-test
 
 Java files live only in `android/template/` (the embedded Android host
 template); desktop changes belong in the root `app_*`, `lib_*`, `bind_*`,
-`view_*` files, and companion packages live under `dialog/`, `notify/`, `tray/`.
+`view_*` files, and companion packages live under `dialog/`, `notify/`, `systray/`.
 
 ## Platform scope
 

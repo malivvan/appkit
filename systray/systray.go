@@ -1,16 +1,16 @@
-// Package tray puts a status icon with a menu in the OS tray/menu bar. Linux
+// Package systray puts a status icon with a menu in the OS tray/menu bar. Linux
 // uses a D-Bus StatusNotifierItem, so no desktop is excluded; unsupported
 // platforms report ErrUnsupported.
-package tray
+package systray
 
 import "errors"
 
 // ErrUnsupported is returned when the platform has no tray.
-var ErrUnsupported = errors.New("tray: not supported on this platform")
+var ErrUnsupported = errors.New("systray: not supported on this platform")
 
 // ErrAlreadyRunning is returned when an icon is already installed (only one tray
 // per process).
-var ErrAlreadyRunning = errors.New("tray: already running")
+var ErrAlreadyRunning = errors.New("systray: already running")
 
 // Config describes the icon and its menu.
 type Config struct {

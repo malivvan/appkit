@@ -24,7 +24,7 @@ import (
 
 	"github.com/malivvan/appkit"
 	"github.com/malivvan/appkit/dialog"
-	"github.com/malivvan/appkit/tray"
+	"github.com/malivvan/appkit/systray"
 )
 
 //go:embed assets
@@ -105,9 +105,9 @@ func main() {
 
 	var w *appkit.View
 	if *trayFn && !*selftest {
-		app.Tray = &tray.Config{
+		app.Tray = &systray.Config{
 			Tooltip: "appkit demo",
-			Items: []tray.Item{
+			Items: []systray.Item{
 				{Label: "Show", OnClick: func() {
 					w.Unminimize()
 					w.Show()
