@@ -38,7 +38,8 @@
       Windows RegisterHotKey, Linux/X11 XGrabKey, ErrUnsupported elsewhere) + tests.
 - [x] **Phase 3 — Native menus (`menu/`)**: purego port (macOS NSMenu, Windows
       Win32 menu, ErrUnsupported elsewhere) + tests.
-- [ ] **Phase 4 — Multi-window**.
+- [x] **Phase 4 — Multi-window**: reviewed (already supported per-window on all
+      desktop backends), added a demo selftest + secondary view, README docs.
 - [ ] **Phase 5 — README + Makefile + final verification**.
 - [ ] **Final review**: verify against plan, fix gaps/bugs, final commit.
 

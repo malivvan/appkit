@@ -20,6 +20,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unsafe"
 
 	"github.com/malivvan/appkit"
 	"github.com/malivvan/appkit/dialog"
@@ -85,10 +86,21 @@ func main() {
 		CSP: "default-src 'self' app:; script-src 'self' app:; style-src 'self' 'unsafe-inline' app:; " +
 			"img-src 'self' data: app:; font-src 'self' app:; connect-src 'self' app:; " +
 			"object-src 'none'; base-uri 'self'; form-action 'self'",
-		Capabilities: []appkit.Capability{{
-			Windows:     []string{"main"},
-			Permissions: demoPermissions(),
-		}},
+		Capabilities: []appkit.Capability{
+			{
+				Windows:     []string{"main"},
+				Permissions: demoPermissions(),
+			},
+			{
+				Windows: []string{"secondary"},
+				Permissions: []appkit.PermissionGrant{
+					{Identifier: "demoEcho"},
+					{Identifier: "demoSecondaryReady"},
+					{Identifier: "demoSecondaryDone"},
+					{Identifier: "events"},
+				},
+			},
+		},
 	}
 
 	var w *appkit.View
@@ -249,14 +261,58 @@ func main() {
 			}
 			return w.Maximized()
 		},
+		"demoMultiWindow": func() (string, error) {
+			done := make(chan string, 1)
+			var v2 *appkit.View
+			v2 = &appkit.View{
+				Label:  "secondary",
+				Width:  360,
+				Height: 220,
+				URL:    "app://app/secondary.html",
+				Bind: map[string]any{
+					"demoEcho": func(s string) string { return s },
+					"demoSecondaryReady": func(string) {
+						_ = v2.Emit("secondary:event", "hello")
+					},
+					"demoSecondaryDone": func(s string) {
+						select {
+						case done <- s:
+						default:
+						}
+					},
+				},
+			}
+			showCh := make(chan error, 1)
+			d.w.Window(func(_ unsafe.Pointer) { showCh <- d.app.Show(v2) })
+			if err := <-showCh; err != nil {
+				return "", err
+			}
+			var result string
+			select {
+			case result = <-done:
+			case <-time.After(10 * time.Second):
+			}
+			closeCh := make(chan struct{}, 1)
+			d.w.Window(func(_ unsafe.Pointer) {
+				v2.Close()
+				closeCh <- struct{}{}
+			})
+			<-closeCh
+			if result == "" {
+				return "", errors.New("secondary window did not report back")
+			}
+			if !strings.HasPrefix(result, "secondary-window|") {
+				return "", fmt.Errorf("unexpected secondary result %q", result)
+			}
+			return result, nil
+		},
 		"demoReady": func() {
 			select {
 			case <-d.self.ready:
 			default:
 				close(d.self.ready)
 			}
-		},
-		"demoReport": func(reports []testReport) {
+		}, "demoReport": func(reports []testReport) {
 			select {
 			case d.self.reports <- reports:
 			default:
@@ -384,7 +440,7 @@ func demoPermissions() []appkit.PermissionGrant {
 		"demoCopyText", "demoPaste", "demoNotify",
 		"demoAutostartState", "demoAutostartSet",
 		"demoDialog", "demoOpen", "demoReveal",
-		"demoExit", "demoMinimize", "demoMaximize", "demoReady", "demoReport",
+		"demoExit", "demoMinimize", "demoMaximize", "demoMultiWindow", "demoReady", "demoReport",
 		"demoAndroidInfo", "demoAndroidSafeArea", "demoAndroidShare", "demoAndroidHaptic",
 		"demoAndroidKeepAwake", "demoAndroidStatusBar", "demoAndroidOrientation",
 		"events",

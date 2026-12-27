@@ -628,6 +628,20 @@ async function runSelfTest() {
     });
   }
 
+  // Multi-window: open a second view with its own bindings and events bridge,
+  // round-trip through it, and close it.
+  if (isAndroid) {
+    await skip('multi-window: second view', 'Android hosts a single view');
+  } else {
+    await step('multi-window: second view + independent bindings/events', async () => {
+      const res = await window.demoMultiWindow();
+      if (typeof res !== 'string' || !res.startsWith('secondary-window|')) {
+        throw new Error(`unexpected result: ${JSON.stringify(res)}`);
+      }
+      return res;
+    });
+  }
+
   // Features the page cannot drive itself. They are recorded as passing
   // skips (with a reason) so the suite's breadth matches the advertised
   // feature set instead of silently omitting them.

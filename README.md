@@ -757,6 +757,43 @@ to the built-in `app.png`). `appkit.EmbeddedIcon()` returns the built-in PNG and
 app icon is read from the executable resources (packaging embeds it); runtime
 setting is best-effort.
 
+### Multi-window
+
+Desktop backends support **multiple views per `App`**: call `App.Show` again
+with a new `*View` and it opens another window. Each view has its own `Bind`
+(and inherits `App.Bind`), its own events bridge, its own `URL`, independent
+`Eval`/`Navigate`/`Close` handles and geometry/state. Showing an already-shown
+view re-reveals it instead of creating a duplicate.
+
+```go
+main := &appkit.View{Label: "main", Width: 900, Height: 600, URL: "app://app/index.html"}
+if err := app.Show(main); err != nil { /* ... */ }
+
+settings := &appkit.View{
+	Label:  "settings",
+	Width:  420,
+	Height: 300,
+	URL:    "app://app/settings.html",
+	Bind:   map[string]any{"settings.save": saveSettings},
+}
+// App.Show is called from the goroutine that owns the UI thread; from a
+// background goroutine run it through main.Window(func(unsafe.Pointer) { ... }).
+if err := app.Show(settings); err != nil { /* ... */ }
+```
+
+Notes:
+
+- With `App.Security.Strict`, each view's `Label` is matched against
+  `Capability.Windows`; give a secondary view its own capability entry (and
+  permissions) or it gets no bindings/events. See the demo's `secondary` view
+  (`demo/assets/secondary.html`) for a worked example with independent bindings
+  and events.
+- `App.Exit` quits when the **last** window closes; `View.Close()` destroys one
+  window's WebView. See [Window lifecycle and memory](#window-lifecycle-and-memory)
+  - resident WebView count drives memory, so close infrequently used windows.
+- Android hosts a single fullscreen view; a second `App.Show` returns
+  `ErrMultipleViews`.
+
 ## Android
 
 ### How Android apps run
