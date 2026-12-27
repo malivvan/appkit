@@ -51,3 +51,22 @@ func releasePinnedResponse(key uintptr) {
 		entry.data = nil
 	}
 }
+
+// drainPinnedResponses unpins and clears every entry still in the registry. It
+// is called when the last webview engine is torn down, so a stream whose
+// destroy notify never fired does not leak pinned memory. It must only run when
+// no webview remains (pins are process-global and may still be referenced while
+// any view is alive).
+func drainPinnedResponses() {
+	pinnedMu.Lock()
+	entries := make([]*pinnedResponse, 0, len(pinnedResp))
+	for k, e := range pinnedResp {
+		entries = append(entries, e)
+		delete(pinnedResp, k)
+	}
+	pinnedMu.Unlock()
+	for _, e := range entries {
+		e.pinner.Unpin()
+		e.data = nil
+	}
+}

@@ -35,6 +35,9 @@ func TestScaleIconPNG(t *testing.T) {
 	if ScaleIconPNG(EmbeddedIcon(), 0) != nil {
 		t.Fatal("ScaleIconPNG(size=0) should return nil")
 	}
+	if ScaleIconPNG(EmbeddedIcon(), maxIconSourceDim+1) != nil {
+		t.Fatal("ScaleIconPNG(size > maxIconSourceDim) should return nil")
+	}
 	if ScaleIconPNG([]byte("not png"), 32) != nil {
 		t.Fatal("ScaleIconPNG(garbage) should return nil")
 	}

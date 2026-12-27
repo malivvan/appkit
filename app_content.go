@@ -180,8 +180,12 @@ func parsedTemplate(name string, data []byte) *template.Template {
 	}
 	src := append([]byte(nil), data...)
 	cache.mu.Lock()
-	if len(cache.entries) >= templateCacheSize {
-		clear(cache.entries)
+	if _, exists := cache.entries[name]; !exists && len(cache.entries) >= templateCacheSize {
+		// Evict a single arbitrary entry instead of clearing the whole cache.
+		for k := range cache.entries {
+			delete(cache.entries, k)
+			break
+		}
 	}
 	cache.entries[name] = templateCacheEntry{src: src, tmpl: tmpl}
 	cache.mu.Unlock()

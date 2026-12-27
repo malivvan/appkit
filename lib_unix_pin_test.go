@@ -45,3 +45,19 @@ func TestPinResponsePinsAndReleases(t *testing.T) {
 		t.Fatal("empty data must yield a nil pointer")
 	}
 }
+
+func TestDrainPinnedResponses(t *testing.T) {
+	ptr := pinResponse([]byte("pending stream"))
+	if ptr == nil {
+		t.Fatal("pinResponse returned nil")
+	}
+	drainPinnedResponses()
+	pinnedMu.Lock()
+	n := len(pinnedResp)
+	pinnedMu.Unlock()
+	if n != 0 {
+		t.Fatalf("registry has %d entries after drain", n)
+	}
+	// Releasing a key after the drain must be a harmless no-op.
+	releasePinnedResponse(uintptr(ptr))
+}

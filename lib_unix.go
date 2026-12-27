@@ -998,6 +998,14 @@ func (w *webview) Destroy() {
 		for i := 0; i < 10000 && !done; i++ {
 			gMainContextIteration(0, true)
 		}
+		// When the last engine is gone, release any pinned scheme responses
+		// whose GLib destroy notify never fired.
+		regMu.Lock()
+		remaining := len(registry)
+		regMu.Unlock()
+		if remaining == 0 {
+			drainPinnedResponses()
+		}
 	}
 }
 

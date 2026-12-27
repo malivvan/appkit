@@ -385,6 +385,13 @@ func (q *workQueue) drain() {
 		fn := q.tasks[0]
 		q.tasks[0] = nil
 		q.tasks = q.tasks[1:]
+		// Compact when the backing array is mostly unused so a past burst does
+		// not pin its peak allocation for the life of the queue.
+		if cap(q.tasks) > 64 && len(q.tasks)*2 < cap(q.tasks) {
+			compacted := make([]func(), len(q.tasks))
+			copy(compacted, q.tasks)
+			q.tasks = compacted
+		}
 		q.mu.Unlock()
 		fn()
 	}

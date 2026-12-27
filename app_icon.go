@@ -20,6 +20,10 @@ var embeddedIcon []byte
 // being handed to the tray.
 const trayIconSize = 32
 
+// maxIconSourceDim bounds the source (and target) icon edge length so a
+// malformed or hostile PNG cannot force an unbounded decode/scale.
+const maxIconSourceDim = 4096
+
 // EmbeddedIcon returns the built-in PNG app icon (app.png), the same fallback
 // used when App.Icon is empty. Packaging tools use it when no icon is
 // configured.
@@ -34,7 +38,12 @@ func ScaleIconPNG(pngData []byte, size int) []byte {
 }
 
 func scaleIconPNG(pngData []byte, size int) []byte {
-	if size <= 0 {
+	if size <= 0 || size > maxIconSourceDim {
+		return nil
+	}
+	cfg, err := png.DecodeConfig(bytes.NewReader(pngData))
+	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 ||
+		cfg.Width > maxIconSourceDim || cfg.Height > maxIconSourceDim {
 		return nil
 	}
 	src, err := png.Decode(bytes.NewReader(pngData))

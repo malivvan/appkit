@@ -45,4 +45,9 @@ func TestParsedTemplateCacheReusesAndBounds(t *testing.T) {
 	if n > templateCacheSize {
 		t.Fatalf("template cache size = %d, want <= %d", n, templateCacheSize)
 	}
+	// After adding more than cap distinct pages, the cache must stay full (one
+	// entry evicted at a time), not be wiped wholesale.
+	if n != templateCacheSize {
+		t.Fatalf("template cache size = %d, want %d (single-entry eviction)", n, templateCacheSize)
+	}
 }
