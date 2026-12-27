@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"path"
 	"strings"
+	"sync"
 )
 
 // schemeName is the custom URL scheme App.FS content is served under. Virtual
@@ -128,6 +129,49 @@ func resolveAppURL(base, raw string) string {
 	return out
 }
 
+// templateCacheSize bounds the parsed-template cache. App.FS carries a handful
+// of HTML pages, so the cap only guards against a pathological dynamic FS.
+const templateCacheSize = 256
+
+type templateCacheEntry struct {
+	src  []byte
+	tmpl *template.Template
+}
+
+var htmlTemplateCache = struct {
+	mu      sync.Mutex
+	entries map[string]templateCacheEntry
+}{entries: make(map[string]templateCacheEntry)}
+
+// parsedTemplate returns a cached parsed template for name, re-parsing only
+// when the source bytes differ from the cached copy. Parsing HTML templates on
+// every page load (including reloads and multi-view apps) is pure waste when
+// App.FS serves the same bytes; comparing the source keeps the cache correct
+// for dynamic filesystems too. Parsed html/template values are safe for
+// concurrent Execute.
+func parsedTemplate(name string, data []byte) *template.Template {
+	cache := &htmlTemplateCache
+	cache.mu.Lock()
+	if e, ok := cache.entries[name]; ok && bytes.Equal(e.src, data) {
+		cache.mu.Unlock()
+		return e.tmpl
+	}
+	cache.mu.Unlock()
+
+	tmpl, err := template.New(name).Parse(string(data))
+	if err != nil {
+		return nil
+	}
+	src := append([]byte(nil), data...)
+	cache.mu.Lock()
+	if len(cache.entries) >= templateCacheSize {
+		clear(cache.entries)
+	}
+	cache.entries[name] = templateCacheEntry{src: src, tmpl: tmpl}
+	cache.mu.Unlock()
+	return tmpl
+}
+
 // renderTemplate executes an HTML page from App.FS as a template with the
 // requesting View as its data. It uses html/template (never text/template) so
 // contextual auto-escaping applies to every action: a page can never emit
@@ -137,11 +181,12 @@ func renderTemplate(view *View, name string, data []byte) (rendered []byte, ok b
 	if view == nil {
 		return nil, false
 	}
-	tmpl, err := template.New(name).Parse(string(data))
-	if err != nil {
+	tmpl := parsedTemplate(name, data)
+	if tmpl == nil {
 		return nil, false
 	}
 	var buf bytes.Buffer
+	buf.Grow(len(data) + 64)
 	if err := tmpl.Execute(&buf, view); err != nil {
 		return nil, false
 	}

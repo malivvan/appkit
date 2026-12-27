@@ -211,18 +211,36 @@ func statusMessage(status int) string {
 }
 
 func (s *localServer) writeResponse(conn net.Conn, status int, mime string, body []byte, head bool) {
-	var b strings.Builder
-	fmt.Fprintf(&b, "HTTP/1.1 %d %s\r\n", status, statusMessage(status))
-	fmt.Fprintf(&b, "Content-Type: %s\r\n", mime)
-	fmt.Fprintf(&b, "Content-Length: %d\r\n", len(body))
-	fmt.Fprintf(&b, "%s: %s\r\n", headerCOOP, valSameOrigin)
-	fmt.Fprintf(&b, "%s: %s\r\n", headerCOEP, valRequireCorp)
-	fmt.Fprintf(&b, "%s: %s\r\n", headerCORP, valSameOrigin)
-	b.WriteString("Connection: close\r\n\r\n")
-	_, _ = conn.Write([]byte(b.String()))
+	header := make([]byte, 0, 256)
+	header = append(header, "HTTP/1.1 "...)
+	header = strconv.AppendInt(header, int64(status), 10)
+	header = append(header, ' ')
+	header = append(header, statusMessage(status)...)
+	header = append(header, "\r\nContent-Type: "...)
+	header = append(header, mime...)
+	header = append(header, "\r\nContent-Length: "...)
+	header = strconv.AppendInt(header, int64(len(body)), 10)
+	header = append(header, "\r\n"...)
+	header = append(header, headerCOOP...)
+	header = append(header, ": "...)
+	header = append(header, valSameOrigin...)
+	header = append(header, "\r\n"...)
+	header = append(header, headerCOEP...)
+	header = append(header, ": "...)
+	header = append(header, valRequireCorp...)
+	header = append(header, "\r\n"...)
+	header = append(header, headerCORP...)
+	header = append(header, ": "...)
+	header = append(header, valSameOrigin...)
+	header = append(header, "\r\nConnection: close\r\n\r\n"...)
 	if len(body) > 0 && !head {
-		_, _ = conn.Write(body)
+		// Write header and body in one vectored write so the page gets the
+		// complete response without an extra copy or syscall.
+		bufs := net.Buffers{header, body}
+		_, _ = bufs.WriteTo(conn)
+		return
 	}
+	_, _ = conn.Write(header)
 }
 
 func (s *localServer) writeStatus(conn net.Conn, status int) {
