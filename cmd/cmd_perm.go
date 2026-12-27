@@ -88,8 +88,10 @@ named preset. Run "appkit perm list" for the catalog and presets.`,
 				return err
 			}
 			Success("enabled: " + Cyan(strings.Join(keys, ", ")))
-			if appkit.AndroidPermissionHas(keys, "accessibility") {
-				Warning("enable the accessibility service in Settings > Accessibility > Appkit remote control service")
+			for _, k := range keys {
+				if hint := permissionSettingsHint(k); hint != "" {
+					Warning(k + ": " + hint)
+				}
 			}
 			return nil
 		},
@@ -191,4 +193,40 @@ func printPermissions(cfg *android.Config) {
 	for _, pr := range appkit.AndroidPermissionPresets() {
 		Printf("  %s %s\n", Cyan(fmt.Sprintf("%-14s", pr.Name)), Dim(pr.Description))
 	}
+}
+
+// permissionSettingsHint returns the Settings path the user must visit to grant
+// a special-access, role or binding permission key ("" when none is needed).
+func permissionSettingsHint(key string) string {
+	switch key {
+	case "accessibility":
+		return "enable the accessibility service in Settings > Accessibility > Appkit remote control service"
+	case "vpn":
+		return "grant VPN consent when prompted (Settings > Network & internet > VPN)"
+	case "notification_access":
+		return "grant Notification access in Settings > Notifications > Device & app notifications"
+	case "usage_stats":
+		return "grant Usage access in Settings > Apps > Special app access > Usage access"
+	case "storage_all_files":
+		return "grant All files access in Settings > Apps > Special app access > All files access"
+	case "install_unknown_apps":
+		return "grant Install unknown apps in Settings > Apps > Special app access > Install unknown apps"
+	case "system_settings":
+		return "grant Modify system settings in Settings > Apps > Special app access > Modify system settings"
+	case "notification_policy":
+		return "grant Do Not Disturb access in Settings > Apps > Special app access > Do Not Disturb access"
+	case "exact_alarm", "exact_alarm_install":
+		return "grant Alarms & reminders in Settings > Apps > Special app access > Alarms & reminders"
+	case "device_admin":
+		return "activate device admin in Settings > Security > Device admin apps"
+	case "call_screening":
+		return "grant the call screening role when prompted (Settings > Apps > Default apps > Call screening)"
+	case "full_screen_intent":
+		return "full-screen intents are limited to calling/alarm apps on Android 14+"
+	case "background_location":
+		return "grant background location after foreground location (Settings > Apps > Permissions > Location > Allow all the time)"
+	case "battery_optimization":
+		return "allow the battery optimization exemption in Settings > Apps > Special app access > Battery optimization"
+	}
+	return ""
 }

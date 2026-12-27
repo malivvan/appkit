@@ -966,6 +966,126 @@ var nativeToolCatalog = []NativeTool{
 			"payload":     androidStringSchema("Payload delivered with the event"),
 		}, "triggerAtMs"),
 	},
+	{
+		Name:        "android.requestAccessibility",
+		Description: "Open Settings > Accessibility so the user can enable the accessibility service.",
+		InputSchema: androidObjectSchema(map[string]any{}),
+	},
+	{
+		Name:        "android.startVpn",
+		Description: "Start the VPN tunnel. Config JSON: {name,addresses,routes,dns,mtu,blocking}.",
+		InputSchema: androidObjectSchema(map[string]any{
+			"config": androidStringSchema("VPN config JSON"),
+		}, "config"),
+	},
+	{
+		Name:        "android.stopVpn",
+		Description: "Stop the VPN tunnel.",
+		InputSchema: androidObjectSchema(map[string]any{}),
+	},
+	{
+		Name:        "android.requestNotificationAccess",
+		Description: "Open Settings > Notification access.",
+		InputSchema: androidObjectSchema(map[string]any{}),
+	},
+	{
+		Name:        "android.activeNotifications",
+		Description: "Return the currently posted notifications as JSON.",
+		InputSchema: androidObjectSchema(map[string]any{}),
+	},
+	{
+		Name:        "android.requestUsageAccess",
+		Description: "Open Settings > Usage access.",
+		InputSchema: androidObjectSchema(map[string]any{}),
+	},
+	{
+		Name:        "android.usageStats",
+		Description: "Query app usage stats for a time range.",
+		InputSchema: androidObjectSchema(map[string]any{
+			"range": androidStringSchema("Range JSON: {begin,end,interval}"),
+		}, "range"),
+	},
+	{
+		Name:        "android.requestAllFilesAccess",
+		Description: "Open the system All files access settings.",
+		InputSchema: androidObjectSchema(map[string]any{}),
+	},
+	{
+		Name:        "android.installApk",
+		Description: "Present the system installer for an APK path.",
+		InputSchema: androidObjectSchema(map[string]any{
+			"path": androidStringSchema("APK file path"),
+		}, "path"),
+	},
+	{
+		Name:        "android.requestWriteSettings",
+		Description: "Open Settings > Modify system settings.",
+		InputSchema: androidObjectSchema(map[string]any{}),
+	},
+	{
+		Name:        "android.systemSettingGet",
+		Description: "Read a system setting (namespace system|secure|global).",
+		InputSchema: androidObjectSchema(map[string]any{
+			"namespace": androidStringSchema("system|secure|global"),
+			"key":       androidStringSchema("Setting key"),
+		}, "key"),
+	},
+	{
+		Name:        "android.systemSettingSet",
+		Description: "Write a system setting (namespace system|secure|global).",
+		InputSchema: androidObjectSchema(map[string]any{
+			"namespace": androidStringSchema("system|secure|global"),
+			"key":       androidStringSchema("Setting key"),
+			"value":     androidStringSchema("Setting value"),
+		}, "key", "value"),
+	},
+	{
+		Name:        "android.notificationPolicyJson",
+		Description: "Return the current Do Not Disturb config and policy.",
+		InputSchema: androidObjectSchema(map[string]any{}),
+	},
+	{
+		Name:        "android.requestExactAlarmAccess",
+		Description: "Open Settings > Alarms & reminders.",
+		InputSchema: androidObjectSchema(map[string]any{}),
+	},
+	{
+		Name:        "android.requestDeviceAdmin",
+		Description: "Open the system Activate device admin dialog.",
+		InputSchema: androidObjectSchema(map[string]any{}),
+	},
+	{
+		Name:        "android.lockNow",
+		Description: "Lock the device (requires active device admin).",
+		InputSchema: androidObjectSchema(map[string]any{}),
+	},
+	{
+		Name:        "android.wipeData",
+		Description: "Factory reset the device (requires active device admin; irreversible).",
+		InputSchema: androidObjectSchema(map[string]any{}),
+	},
+	{
+		Name:        "android.requestCallScreeningRole",
+		Description: "Open the system role request for call screening.",
+		InputSchema: androidObjectSchema(map[string]any{}),
+	},
+	{
+		Name:        "android.requestBackgroundLocation",
+		Description: "Request background location permission (after foreground location).",
+		InputSchema: androidObjectSchema(map[string]any{}),
+	},
+	{
+		Name:        "android.startLocationUpdates",
+		Description: "Start continuous background location updates.",
+		InputSchema: androidObjectSchema(map[string]any{
+			"json": androidStringSchema("JSON: {minTimeMs,minDistanceM}"),
+		}),
+	},
+	{
+		Name:        "android.ignoreBatteryOptimization",
+		Description: "Open the dialog asking to exempt the app from battery optimization.",
+		InputSchema: androidObjectSchema(map[string]any{}),
+	},
 }
 
 // Tools returns the Android native capability catalog as a JSON array, for an

@@ -50,6 +50,7 @@ This README is the guide to the concepts and the build tooling.
 - [Android](#android)
   - [Android Go API](#android-go-api)
   - [App events](#app-events)
+  - [Special permissions and bound services](#special-permissions-and-bound-services)
   - [Build tool and CLI](#build-tool-and-cli)
   - [Configuration reference](#configuration-reference)
   - [Permissions and signing](#permissions-and-signing)
@@ -794,11 +795,17 @@ references to them in `//go:build android` files (see
 | Permissions | `CheckPermission(key) bool`, `RequestPermission(key)` (emits `common:permission`), `RequestPermissions(keys ...string)` |
 | Camera / background | `CapturePhoto(json)`, `CaptureVideo(json)` (emit `common:capture`), `StartForegroundService(json)`, `StopForegroundService()`, `AcquireWakeLock(timeoutMs int)`, `ReleaseWakeLock()`, `RequestIgnoreBatteryOptimization()`, `IsIgnoringBatteryOptimizations() bool`, `KeepAlive(json)` (`{"title","text","wakeLock":bool,"battery":bool}`) |
 | Accessibility | `PerformGlobalAction(action)` (`back/home/recents/notifications/quicksettings/power/lock/screenshot`), `DispatchGesture(json)` (`{"gestures":[{"type":"tap\|swipe\|longpress",...}]}`) |
+| Special access | `HasUsageAccess() bool`, `RequestUsageAccess()`, `UsageStatsJSON(range)`, `UsageEventsJSON(range)`, `HasAllFilesAccess() bool`, `RequestAllFilesAccess()`, `CanInstallUnknownApps() bool`, `RequestInstallUnknownApps()`, `InstallAPK(path)`, `CanWriteSettings() bool`, `RequestWriteSettings()`, `SystemSettingGet(ns, key) string`, `SystemSettingSet(ns, key, value) string`, `HasNotificationPolicyAccess() bool`, `RequestNotificationPolicyAccess()`, `NotificationPolicyJSON() string`, `SetInterruptionFilter(filter int)`, `SetNotificationPolicy(json)`, `CanScheduleExactAlarms() bool`, `RequestExactAlarmAccess()` |
+| Bound services | `RequestAccessibility()`, `NotificationAccessEnabled() bool`, `RequestNotificationAccess()`, `ActiveNotificationsJSON() string`, `StartVPN(json)`, `StopVPN()`, `VPNState() string`, `VPNFile() (*os.File, error)`, `DeviceAdminActive() bool`, `RequestDeviceAdmin()`, `RemoveDeviceAdmin()`, `LockNow()`, `WipeData()`, `Reboot()`, `ResetPassword(pw, flags) bool`, `SetPasswordMinimumLength(n)`, `SetPasswordQuality(q)`, `SetMaximumTimeToLock(ms)`, `SetMaximumFailedPasswordsForWipe(n)`, `HasCallScreeningRole() bool`, `RequestCallScreeningRole()`, `SetCallScreeningHandler(func(string) string)`, `HasBackgroundLocation() bool`, `RequestBackgroundLocation()`, `StartLocationUpdates(json)`, `StopLocationUpdates()`, `FCMSubscribe(topic)`, `FCMUnsubscribe(topic)`, `FCMDeleteToken()` |
 
 Complex calls take JSON payloads (documented on each method); asynchronous
 results are delivered to the page through the events bridge as
 `common:*` events (`common:biometric`, `common:location`, `common:permission`,
-`common:capture`, `common:keyboard`, `common:motion`, `common:proximity`).
+`common:capture`, `common:keyboard`, `common:motion`, `common:proximity`,
+`common:install`, `common:exactAlarm`,
+`common:callScreeningRole`, `common:push`). See
+[Special permissions and bound services](#special-permissions-and-bound-services)
+for how each capability is enabled and granted on Android.
 
 ### App events
 
@@ -818,10 +825,233 @@ func watchLifecycle() {
 Event types: `EventActivityCreated`, `EventActivityStarted`,
 `EventActivityResumed`, `EventActivityPaused`, `EventActivityStopped`,
 `EventApplicationLowMemory`, `EventBatteryChanged`, `EventNetworkChanged`,
-`EventThemeChanged`, `EventScreenLocked`, `EventScreenUnlocked`. Events are also
+`EventThemeChanged`, `EventScreenLocked`, `EventScreenUnlocked`,
+`EventAccessibilityEvent`, `EventAccessibilityState`, `EventVPNState`,
+`EventNotificationPosted`, `EventNotificationRemoved`, `EventListenerConnected`,
+`EventDeviceAdminEnabled`, `EventDeviceAdminDisabled`,
+`EventDeviceAdminPassword`, `EventCallScreening`. Events are also
 forwarded to the page's events bridge under their names
 (`android:ActivityResumed`, `android:BatteryChanged`, ...), so JavaScript can
 observe them with `events.on("android:ActivityResumed", handler)`.
+
+### Special permissions and bound services
+
+Each capability below is opt-in through a permission key in `appkit.yml`
+(`appkit perm add <key>`) or, for FCM, the `push:` section. The matching
+manifest entry or bound service is **only declared when its key is enabled**, so
+a default APK stays free of the components Google Play Protect treats as
+sensitive. Most "special app access" grants are not runtime dialogs: call the
+`Request*` method to open the relevant Settings screen, then check with the
+matching boolean when the app resumes.
+
+| Capability | Permission key | Go API (`appkit.Android`) | Where the user grants it |
+|---|---|---|---|
+| Accessibility service | `accessibility` | `RequestAccessibility()`, `AccessibilityConnected()`, `AccessibilitySnapshot()`, `AccessibilityFind`, `AccessibilityNodeAction`, `AccessibilityScreenshot`, `PerformGlobalAction`, `DispatchGesture` | Settings > Accessibility > Appkit remote control service |
+| VPN tunnel | `vpn` | `StartVPN(json)`, `StopVPN()`, `VPNState() string`, `VPNFile() (*os.File, error)` | VPN consent prompt on first `StartVPN` (Settings > VPN) |
+| Notification access | `notification_access` | `NotificationAccessEnabled() bool`, `RequestNotificationAccess()`, `ActiveNotificationsJSON() string` | Settings > Notifications > Device & app notifications |
+| Usage access | `usage_stats` | `HasUsageAccess() bool`, `RequestUsageAccess()`, `UsageStatsJSON(range)`, `UsageEventsJSON(range)` | Settings > Apps > Special app access > Usage access |
+| All files access | `storage_all_files` | `HasAllFilesAccess() bool`, `RequestAllFilesAccess()` | Settings > Apps > Special app access > All files access |
+| Install unknown apps | `install_unknown_apps` | `CanInstallUnknownApps() bool`, `RequestInstallUnknownApps()`, `InstallAPK(path)` | Settings > Apps > Special app access > Install unknown apps |
+| Modify system settings | `system_settings` | `CanWriteSettings() bool`, `RequestWriteSettings()`, `SystemSettingGet(ns, key)`, `SystemSettingSet(ns, key, value)` | Settings > Apps > Special app access > Modify system settings |
+| Do Not Disturb | `notification_policy` | `HasNotificationPolicyAccess() bool`, `RequestNotificationPolicyAccess()`, `NotificationPolicyJSON() string`, `SetInterruptionFilter(filter)`, `SetNotificationPolicy(json)` | Settings > Apps > Special app access > Do Not Disturb access |
+| Exact alarms | `exact_alarm` (or `exact_alarm_install`) | `CanScheduleExactAlarms() bool`, `RequestExactAlarmAccess()` | Settings > Apps > Special app access > Alarms & reminders |
+| Battery optimization | `battery_optimization` | `RequestIgnoreBatteryOptimization()`, `IsIgnoringBatteryOptimizations() bool` | Settings > Apps > Special app access > Battery optimization |
+| Full-screen intent | `full_screen_intent` | `Notify(json)` with `"fullScreenIntent":true` | System permission (Android 14+ limits it to calling/alarm apps) |
+| Device admin | `device_admin` | `DeviceAdminActive() bool`, `RequestDeviceAdmin()`, `RemoveDeviceAdmin()`, `LockNow()`, `WipeData()`, `Reboot()`, `ResetPassword(pw, flags)`, `SetPasswordMinimumLength`, `SetPasswordQuality`, `SetMaximumTimeToLock`, `SetMaximumFailedPasswordsForWipe` | Settings > Security > Device admin apps |
+| Call screening | `call_screening` | `HasCallScreeningRole() bool`, `RequestCallScreeningRole()`, `SetCallScreeningHandler(func(string) string)` | Role request prompt (Settings > Default apps > Call screening) |
+| Background location | `background_location` | `HasBackgroundLocation() bool`, `RequestBackgroundLocation()`, `StartLocationUpdates(json)`, `StopLocationUpdates()` | Location permission > Allow all the time (after foreground location) |
+| Firebase Cloud Messaging | `push: { fcm: true }` | `PushToken() string`, `FCMSubscribe(topic)`, `FCMUnsubscribe(topic)`, `FCMDeleteToken()` | n/a (Google Play services) |
+
+#### VPN
+
+```go
+//go:build android
+
+// Start a tunnel; the user is asked to consent the first time.
+appkit.Android.StartVPN(`{
+  "name": "my-vpn",
+  "addresses": ["10.0.0.2/24"],
+  "routes": ["0.0.0.0/0"],
+  "dns": ["1.1.1.1"],
+  "mtu": 1280
+}`)
+
+// Once "android:vpnState" reports {"connected":true}, take the TUN fd and run
+// your own Go packet engine on it.
+f, err := appkit.Android.VPNFile()
+if err == nil {
+    defer f.Close()
+    // read/write raw IP packets on f...
+}
+```
+
+The tunnel engine is yours (for example a Go netstack); appkit provides the
+thin `VpnService`, the consent flow, and the file-descriptor handoff.
+`VPNState()` returns the current state JSON. The service stays alive while the
+tunnel is established, so appkit posts a regular ongoing notification instead
+of a foreground service (a `VpnService` has no API-34 foreground service type).
+
+#### Accessibility
+
+```go
+appkit.Android.RequestAccessibility() // deep-link to Settings > Accessibility
+```
+
+Once the user enables the service, `AccessibilityConnected()` is true and the
+existing UI-automation methods (`AccessibilitySnapshot`, `AccessibilityFind`,
+`AccessibilityNodeAction`, `AccessibilityScreenshot`, `PerformGlobalAction`,
+`DispatchGesture`) work. Events and connection state arrive as
+`android:accessibilityEvent` / `android:accessibilityState`.
+
+#### Notification access
+
+```go
+appkit.Android.RequestNotificationAccess()
+if appkit.Android.NotificationAccessEnabled() {
+    posted := appkit.Android.ActiveNotificationsJSON()
+    _ = posted
+}
+```
+
+Live updates arrive as `android:notificationPosted` /
+`android:notificationRemoved`; connection state as
+`android:notificationListenerConnected` (subscribe with
+`OnAppEvent(EventNotificationPosted, ...)`, `EventNotificationRemoved`,
+`EventListenerConnected`, or `events.on(...)`).
+
+#### Usage access, all files, system settings, DND, exact alarms, unknown apps
+
+Check with `Has*`/`Can*`, open the screen with `Request*`, then act:
+
+```go
+if !appkit.Android.HasUsageAccess() {
+    appkit.Android.RequestUsageAccess()
+}
+stats := appkit.Android.UsageStatsJSON(`{"begin":0,"end":0,"interval":"daily"}`)
+
+if !appkit.Android.CanWriteSettings() {
+    appkit.Android.RequestWriteSettings()
+}
+value := appkit.Android.SystemSettingGet("system", "screen_brightness")
+appkit.Android.SystemSettingSet("system", "screen_brightness", "128")
+
+if !appkit.Android.HasNotificationPolicyAccess() {
+    appkit.Android.RequestNotificationPolicyAccess()
+}
+policy := appkit.Android.NotificationPolicyJSON()
+appkit.Android.SetInterruptionFilter(1) // e.g. PRIORITY
+
+appkit.Android.RequestExactAlarmAccess()
+canExact := appkit.Android.CanScheduleExactAlarms()
+appkit.Android.InstallAPK("/data/.../update.apk")
+```
+
+Query/getter methods return JSON envelopes (`{"ok":true,...}` or
+`{"ok":false,"error":"..."}`); `ok` is false when the permission or target is
+missing. `MANAGE_EXTERNAL_STORAGE`, `REQUEST_INSTALL_PACKAGES`,
+`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`, `USE_EXACT_ALARM` and device admin are
+subject to Google Play policy review — only enable them when your app's core
+function justifies them.
+
+#### Device admin
+
+```go
+if !appkit.Android.DeviceAdminActive() {
+    appkit.Android.RequestDeviceAdmin()
+}
+// After the user activates the admin:
+appkit.Android.LockNow()
+appkit.Android.SetPasswordMinimumLength(6)
+```
+
+`LockNow`, `WipeData`, `Reboot` and `ResetPassword` require an active admin;
+`WipeData` is irreversible. Lifecycle events: `android:deviceAdminEnabled`,
+`android:deviceAdminDisabled`, `android:deviceAdminPasswordChanged`.
+
+#### Call screening
+
+Call screening uses the `ROLE_CALL_SCREENING` role (the
+`BIND_SCREENING_SERVICE` permission is signature/privileged):
+
+```go
+if !appkit.Android.HasCallScreeningRole() {
+    appkit.Android.RequestCallScreeningRole()
+}
+appkit.Android.SetCallScreeningHandler(func(detailsJSON string) string {
+    // Inspect the call details JSON; decide quickly on the binder thread.
+    return `{"action":"allow"}` // allow | reject | silence | block
+})
+```
+
+Each incoming call is also reported as `android:callScreening`.
+
+#### Background location
+
+`ACCESS_BACKGROUND_LOCATION` must be requested after foreground location is
+granted; on Android 14+ background streaming runs in a `location`-typed
+foreground service with an ongoing notification:
+
+```go
+if !appkit.Android.HasBackgroundLocation() {
+    appkit.Android.RequestBackgroundLocation()
+}
+appkit.Android.StartLocationUpdates(`{"minTimeMs":5000,"minDistanceM":0}`)
+// updates arrive as common:location with {"background":true,...}
+appkit.Android.StopLocationUpdates()
+```
+
+#### Full-screen intent
+
+Pass `fullScreenIntent` (and optionally `category`/`priority`) in the `Notify`
+payload; the `full_screen_intent` key declares `USE_FULL_SCREEN_INTENT`:
+
+```go
+appkit.Android.Notify(`{"title":"Incoming call","body":"Ada","fullScreenIntent":true,"category":"call","priority":"high"}`)
+```
+
+On Android 14+ the system only permits full-screen intents for calling/alarm
+apps (`NotificationManager.canUseFullScreenIntent()`); appkit falls back to a
+high-priority heads-up notification when not permitted.
+
+#### Firebase Cloud Messaging
+
+Add the `push:` section to `appkit.yml` and place `google-services.json` in your
+module directory:
+
+```yaml
+push:
+  fcm: true
+```
+
+```go
+token := appkit.Android.PushToken() // "" until the first token arrives
+appkit.Android.FCMSubscribe("news")
+appkit.Android.FCMUnsubscribe("news")
+appkit.Android.FCMDeleteToken()
+```
+
+`common:push` events carry tokens and messages —
+`{"type":"token","token":"..."}`,
+`{"type":"message","id":...,"from":...,"data":{...},"notification":{...}}`,
+topic results `{"type":"topic","op":"subscribe","topic":"news","ok":true}`, and
+token deletion `{"type":"tokenDeleted","ok":true}`. Notification-block messages
+are posted automatically; data-only messages are forwarded to Go/JS for
+handling; taps arrive as `app:newIntent`. `AppkitPushService` is only declared
+when `push.fcm` is true.
+
+**Server-side sending** lives in the standalone `fcm` module
+(`github.com/malivvan/appkit/fcm`), kept out of the library module so the
+library avoids `net/http`. It wraps the official FCM HTTP v1 client:
+
+```go
+import "github.com/malivvan/appkit/fcm"
+
+client, err := fcm.NewClient(ctx, "my-firebase-project", serviceAccountJSON)
+name, err := client.Send(ctx, fcm.Message{
+    Token: token, Title: "Build finished", Body: "All tests passed",
+    Data: map[string]string{"build": "123"},
+})
+```
 
 ### Build tool and CLI
 
@@ -915,6 +1145,9 @@ build:
 keystore:                          # optional; env vars take precedence
   file: release.jks
 
+push:                              # opt-in Firebase Cloud Messaging
+  fcm: false                       # adds firebase-messaging + AppkitPushService
+
 package:                           # used by `appkit pack` (optional)
   name: my-app
   maintainer: "Me <me@example.com>"
@@ -934,17 +1167,26 @@ package:                           # used by `appkit pack` (optional)
 
 Android permissions are data, not hard-coded manifest edits. `appkit perm list`
 prints the catalog (`camera`, `location`, `microphone`, `contacts`, `storage`,
-`notifications`, `accessibility`, `foreground_service`, `boot`, `overlay`,
-`bluetooth`, `biometric`, ...) and the named presets (`keepalive`,
-`remote_control`). The harmless defaults (`internet`, `network_state`,
-`wifi_state`, `vibrate`, `wake_lock`) are always emitted.
+`storage_all_files`, `notifications`, `accessibility`, `vpn`,
+`notification_access`, `usage_stats`, `install_unknown_apps`, `system_settings`,
+`notification_policy`, `exact_alarm`, `exact_alarm_install`,
+`full_screen_intent`, `device_admin`, `call_screening`, `background_location`,
+`battery_optimization`, `foreground_service`, `boot`, `overlay`, `bluetooth`,
+`biometric`, ...) and the named presets (`keepalive`, `remote_control`). The
+harmless defaults (`internet`, `network_state`, `wifi_state`, `vibrate`,
+`wake_lock`) are always emitted.
 
 Sensitive manifest components are **permission-gated**: the accessibility
-service (`accessibility`), the keep-alive foreground service
-(`foreground_service`), the boot receiver (`boot`), and library-injected
+service (`accessibility`), VPN service (`vpn`), notification listener
+(`notification_access`), device admin receiver (`device_admin`), call screening
+service (`call_screening`), background location service
+(`background_location`), keep-alive foreground service (`foreground_service`),
+boot receiver (`boot`), push service (`push.fcm`), and library-injected
 permissions such as `USE_BIOMETRIC` are only declared when their key is
 enabled. A default `appkit init` + `appkit build` APK therefore avoids the
-sensitive components that trigger Google Play Protect's sideload block.
+sensitive components that trigger Google Play Protect's sideload block. See
+[Special permissions and bound services](#special-permissions-and-bound-services)
+for the runtime check/request APIs and where the user grants each one.
 
 Release APKs read the keystore from environment variables (which override the
 `keystore.file` config):

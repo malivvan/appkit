@@ -32,7 +32,7 @@
       calling `startForeground`, because a `VpnService` has no API-34 foreground
       service type; the system keeps the process alive while the tunnel is up._
 - [x] **Phase 4 — FCM finishing**: topics + docs + optional `fcm/` server module.
-- [ ] **Cross-cutting**: MCP tool catalog, README docs, `cmd_perm` hints.
+- [x] **Cross-cutting**: MCP tool catalog, README docs, `cmd_perm` hints.
 - [ ] **Final review**: compare against plan, fix gaps, run full verification, final commit.
 
 ---
