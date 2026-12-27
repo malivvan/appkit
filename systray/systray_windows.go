@@ -1,3 +1,5 @@
+//go:build windows
+
 package systray
 
 import (
@@ -5,6 +7,7 @@ import (
 	"fmt"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"unsafe"
 
@@ -16,6 +19,7 @@ const (
 	wmClose         = 0x0010
 	wmNull          = 0x0000
 	wmApp           = 0x8000
+	wmCommand       = 0x0111
 	wmLButtonUp     = 0x0202
 	wmLButtonDblClk = 0x0203
 	wmRButtonUp     = 0x0205
@@ -23,6 +27,8 @@ const (
 	wmContextMenu   = 0x007B
 
 	trayCallbackMsg = wmApp + 1
+
+	gwlpWndProc = -4
 
 	nimAdd        = 0x00000000
 	nimModify     = 0x00000001
@@ -138,30 +144,42 @@ type cmdEntry struct {
 	pos      uint32
 }
 
+type winMenuState struct {
+	hwnd    uintptr
+	hmenu   uintptr
+	oldProc uintptr
+	ids     []uint32
+}
+
 var (
 	initOnce sync.Once
 	initErr  error
 
-	mu       sync.Mutex
-	running  bool
-	ownsLoop bool
-	trayHwnd uintptr
-	hMenu    uintptr
-	nid      notifyIconData
-	hicon    uintptr
+	mu           sync.Mutex
+	running      bool
+	ownsLoop     bool
+	trayHwnd     uintptr
+	hMenu        uintptr
+	nid          notifyIconData
+	hicon        uintptr
+	trayMenuIDs  []uint32
+	trayClickFn  func()
+	trayDblClick func()
+	trayRightFn  func()
+	tip          string
 
-	trayClickFn      func()
-	trayDblClickFn   func()
-	trayRightClickFn func()
-	cmdByID          map[uintptr]*cmdEntry
-	cmdNext          uintptr
-	tip              string
+	cbMu sync.Mutex
 
-	cbMu  sync.Mutex
-	cmdMu sync.Mutex
+	winMenuMu   sync.Mutex
+	winMenus    = map[uintptr]*winMenuState{}
+	winHandlers = map[uint32]*cmdEntry{}
+	winItemID   atomic.Uint32
 
-	trayWndProcCB uintptr
-	classNamePtr  *uint16
+	trayWndProcCB  uintptr
+	winProcCB      uintptr
+	classNamePtr   *uint16
+	menuOwnerClass *uint16
+	menuOwnerHwnd  uintptr
 
 	registerClassExW         func(*wndClassExW) uint16
 	createWindowExW          func(exStyle uint32, className, windowName *uint16, style uint32, x, y, width, height int32, parent, menu, instance, param uintptr) uintptr
@@ -176,9 +194,15 @@ var (
 	getCursorPos             func(*point) int32
 	setForegroundWindow      func(hwnd uintptr) int32
 	trackPopupMenu           func(menu uintptr, flags uint32, x, y, reserved int32, hwnd, rect uintptr) int32
+	createMenu               func() uintptr
 	createPopupMenu          func() uintptr
 	appendMenuW              func(menu uintptr, flags uint32, id uintptr, item *uint16) int32
+	setWindowMenu            func(hwnd, menu uintptr) int32
+	drawMenuBar              func(hwnd uintptr) int32
 	destroyMenu              func(menu uintptr) int32
+	getWindowLongPtrW        func(hwnd uintptr, index int32) uintptr
+	setWindowLongPtrW        func(hwnd uintptr, index int32, newLong uintptr) uintptr
+	callWindowProcW          func(prev, hwnd, msg, wParam, lParam uintptr) uintptr
 	postMessageW             func(hwnd, msg, wParam, lParam uintptr) int32
 	getModuleHandleW         func(name *uint16) uintptr
 	shellNotifyIconW         func(msg uint32, data *notifyIconData) int32
@@ -231,9 +255,15 @@ func ensureInit() error {
 		reg(&getCursorPos, user32, "GetCursorPos")
 		reg(&setForegroundWindow, user32, "SetForegroundWindow")
 		reg(&trackPopupMenu, user32, "TrackPopupMenu")
+		reg(&createMenu, user32, "CreateMenu")
 		reg(&createPopupMenu, user32, "CreatePopupMenu")
 		reg(&appendMenuW, user32, "AppendMenuW")
+		reg(&setWindowMenu, user32, "SetMenu")
+		reg(&drawMenuBar, user32, "DrawMenuBar")
 		reg(&destroyMenu, user32, "DestroyMenu")
+		reg(&getWindowLongPtrW, user32, "GetWindowLongPtrW")
+		reg(&setWindowLongPtrW, user32, "SetWindowLongPtrW")
+		reg(&callWindowProcW, user32, "CallWindowProcW")
 		reg(&postMessageW, user32, "PostMessageW")
 		reg(&setMenuItemInfoW, user32, "SetMenuItemInfoW")
 		reg(&createIconFromResourceEx, user32, "CreateIconFromResourceEx")
@@ -247,21 +277,150 @@ func ensureInit() error {
 		}
 
 		trayWndProcCB = purego.NewCallback(trayWndProc)
+		winProcCB = purego.NewCallback(winMenuWndProc)
 		classNamePtr = utf16Ptr("NativeTrayWindow")
+		menuOwnerClass = utf16Ptr("NativeMenuWindow")
 		hInst := getModuleHandleW(nil)
-		wc := wndClassExW{
-			lpfnWndProc:   trayWndProcCB,
-			hInstance:     hInst,
-			hIcon:         loadIconW(0, idiApplication),
-			hCursor:       loadCursorW(0, idcArrow),
-			lpszClassName: classNamePtr,
+		registerClass := func(name *uint16, proc uintptr, icon uintptr) bool {
+			wc := wndClassExW{
+				lpfnWndProc:   proc,
+				hInstance:     hInst,
+				hIcon:         icon,
+				hCursor:       loadCursorW(0, idcArrow),
+				lpszClassName: name,
+			}
+			wc.cbSize = uint32(unsafe.Sizeof(wc))
+			return registerClassExW(&wc) != 0
 		}
-		wc.cbSize = uint32(unsafe.Sizeof(wc))
-		if registerClassExW(&wc) == 0 {
+		if !registerClass(classNamePtr, trayWndProcCB, loadIconW(0, idiApplication)) {
 			initErr = errors.New("systray: RegisterClassExW failed")
+			return
+		}
+		if !registerClass(menuOwnerClass, winProcCB, 0) {
+			initErr = errors.New("systray: RegisterClassExW (menu owner) failed")
 		}
 	})
 	return initErr
+}
+
+func registerWinHandler(e *cmdEntry) uint32 {
+	id := winItemID.Add(1)
+	winMenuMu.Lock()
+	winHandlers[id] = e
+	winMenuMu.Unlock()
+	return id
+}
+
+func unregisterWinIDs(ids []uint32) {
+	if len(ids) == 0 {
+		return
+	}
+	winMenuMu.Lock()
+	for _, id := range ids {
+		delete(winHandlers, id)
+	}
+	winMenuMu.Unlock()
+}
+
+func activateWinEntry(id uint32) {
+	winMenuMu.Lock()
+	e := winHandlers[id]
+	if e == nil {
+		winMenuMu.Unlock()
+		return
+	}
+	onClick := e.onClick
+	checkbox := e.checkbox
+	hmenu := e.hmenu
+	pos := e.pos
+	checked := e.checked
+	if checkbox {
+		e.checked = !e.checked
+		checked = e.checked
+	}
+	winMenuMu.Unlock()
+	if checkbox {
+		setItemChecked(hmenu, pos, checked)
+	}
+	if onClick != nil {
+		onClick()
+	}
+}
+
+func setItemChecked(hmenu uintptr, pos uint32, checked bool) {
+	if hmenu == 0 {
+		return
+	}
+	mii := menuItemInfoW{cbSize: uint32(unsafe.Sizeof(menuItemInfoW{}))}
+	mii.fMask = miiState
+	if checked {
+		mii.fState = mfsCheckedFlag
+	}
+	setMenuItemInfoW(hmenu, uintptr(pos), byPosition, &mii)
+}
+
+// buildWinMenu builds a native menu (root menu bar when root is true, popup
+// menu otherwise) and records the handler IDs in ids.
+func buildWinMenu(root bool, items []Item, ids *[]uint32) (uintptr, error) {
+	var hmenu uintptr
+	if root {
+		hmenu = createMenu()
+	} else {
+		hmenu = createPopupMenu()
+	}
+	if hmenu == 0 {
+		return 0, errors.New("systray: CreateMenu/CreatePopupMenu failed")
+	}
+	pos := uint32(0)
+	for _, it := range items {
+		if it.Separator {
+			appendMenuW(hmenu, mfSeparator, 0, nil)
+			pos++
+			continue
+		}
+		if len(it.Submenu) > 0 {
+			sub, err := buildWinMenu(false, it.Submenu, ids)
+			if err != nil {
+				destroyMenu(hmenu)
+				return 0, err
+			}
+			flags := uint32(mfString | mfPopup)
+			if it.Disabled {
+				flags |= mfGrayed
+			}
+			appendMenuW(hmenu, flags, sub, utf16Ptr(it.Label))
+			pos++
+			continue
+		}
+		flags := uint32(mfString)
+		if it.Checked {
+			flags |= mfChecked
+		}
+		if it.Disabled {
+			flags |= mfGrayed
+		}
+		text := it.Label
+		if it.Key != "" {
+			text = it.Label + "\t" + it.Key
+		}
+		var id uintptr
+		if it.OnClick != nil || it.Checkbox {
+			hid := registerWinHandler(&cmdEntry{
+				onClick:  it.OnClick,
+				checkbox: it.Checkbox,
+				checked:  it.Checked,
+				hmenu:    hmenu,
+				pos:      pos,
+			})
+			if ids != nil {
+				*ids = append(*ids, hid)
+			}
+			id = uintptr(hid)
+		}
+		appendMenuW(hmenu, flags, id, utf16Ptr(text))
+		pos++
+	}
+	return hmenu, nil
 }
 
 func trayWndProc(hwnd uintptr, msg uint32, wParam, lParam unsafe.Pointer) uintptr {
@@ -270,8 +429,8 @@ func trayWndProc(hwnd uintptr, msg uint32, wParam, lParam unsafe.Pointer) uintpt
 		ev := uintptr(lParam) & 0xFFFF
 		cbMu.Lock()
 		left := trayClickFn
-		dbl := trayDblClickFn
-		right := trayRightClickFn
+		dbl := trayDblClick
+		right := trayRightFn
 		cbMu.Unlock()
 		switch ev {
 		case wmLButtonUp:
@@ -286,9 +445,9 @@ func trayWndProc(hwnd uintptr, msg uint32, wParam, lParam unsafe.Pointer) uintpt
 			if right != nil {
 				right()
 			}
-			showMenu(hwnd)
+			showTrayMenu(hwnd)
 		case wmContextMenu:
-			showMenu(hwnd)
+			showTrayMenu(hwnd)
 		}
 		return 0
 	case wmClose:
@@ -307,22 +466,35 @@ func trayWndProc(hwnd uintptr, msg uint32, wParam, lParam unsafe.Pointer) uintpt
 	return defWindowProcW(hwnd, uintptr(msg), uintptr(wParam), uintptr(lParam))
 }
 
-func showMenu(hwnd uintptr) {
+func winMenuWndProc(hwnd, msg, wparam, lparam uintptr) uintptr {
+	if msg == wmCommand {
+		id := uint32(wparam & 0xFFFF)
+		if id != 0 {
+			winMenuMu.Lock()
+			_, ok := winHandlers[id]
+			winMenuMu.Unlock()
+			if ok {
+				activateWinEntry(id)
+				return 0
+			}
+		}
+	}
+	winMenuMu.Lock()
+	st := winMenus[hwnd]
+	winMenuMu.Unlock()
+	if st != nil && st.oldProc != 0 {
+		return callWindowProcW(st.oldProc, hwnd, msg, wparam, lparam)
+	}
+	return defWindowProcW(hwnd, msg, wparam, lparam)
+}
+
+func showTrayMenu(hwnd uintptr) {
 	mu.Lock()
 	menu := hMenu
-	cbMu.Lock()
-	fns := map[uintptr]*cmdEntry{}
-	cmdMu.Lock()
-	for id, e := range cmdByID {
-		fns[id] = e
-	}
-	cmdMu.Unlock()
-	cbMu.Unlock()
 	mu.Unlock()
 	if menu == 0 {
 		return
 	}
-
 	var pt point
 	getCursorPos(&pt)
 	setForegroundWindow(hwnd)
@@ -331,80 +503,7 @@ func showMenu(hwnd uintptr) {
 	if cmd <= 0 {
 		return
 	}
-	entry, ok := fns[uintptr(cmd)]
-	if !ok {
-		return
-	}
-	if entry.checkbox {
-		entry.checked = !entry.checked
-		setItemChecked(entry.hmenu, entry.pos, entry.checked)
-	}
-	if entry.onClick != nil {
-		entry.onClick()
-	}
-}
-
-func setItemChecked(hmenu uintptr, pos uint32, checked bool) {
-	if hmenu == 0 {
-		return
-	}
-	mii := menuItemInfoW{cbSize: uint32(unsafe.Sizeof(menuItemInfoW{}))}
-	mii.fMask = miiState
-	if checked {
-		mii.fState = mfsCheckedFlag
-	}
-	setMenuItemInfoW(hmenu, uintptr(pos), byPosition, &mii)
-}
-
-func buildTrayMenu(items []Item) uintptr {
-	h := createPopupMenu()
-	buildTrayMenuItems(h, items, 0)
-	return h
-}
-
-func buildTrayMenuItems(hmenu uintptr, items []Item, depth int) {
-	pos := uint32(0)
-	for _, it := range items {
-		if it.Separator {
-			appendMenuW(hmenu, mfSeparator, 0, nil)
-			pos++
-			continue
-		}
-		if it.Submenu != nil {
-			label := utf16Ptr(it.Label)
-			flags := uint32(mfString | mfPopup)
-			if it.Disabled {
-				flags |= mfGrayed
-			}
-			sub := createPopupMenu()
-			buildTrayMenuItems(sub, it.Submenu, depth+1)
-			appendMenuW(hmenu, flags, sub, label)
-			pos++
-			continue
-		}
-		label := utf16Ptr(it.Label)
-		flags := uint32(mfString)
-		checked := it.Checked
-		if it.Disabled {
-			flags |= mfGrayed
-		}
-		if checked {
-			flags |= mfChecked
-		}
-		cmdMu.Lock()
-		cmdNext++
-		id := cmdNext
-		cmdByID[id] = &cmdEntry{
-			onClick:  it.OnClick,
-			checkbox: it.Checkbox,
-			checked:  checked,
-			hmenu:    hmenu,
-			pos:      pos,
-		}
-		cmdMu.Unlock()
-		appendMenuW(hmenu, flags, id, label)
-		pos++
-	}
+	activateWinEntry(uint32(cmd))
 }
 
 func set(id string, icon []byte, cfg Config) error {
@@ -431,33 +530,39 @@ func set(id string, icon []byte, cfg Config) error {
 		return errors.New("systray: CreateWindowExW failed")
 	}
 
+	var menuIDs []uint32
+	hmenu := uintptr(0)
+	if len(cfg.Items) > 0 {
+		hmenu, err = buildWinMenu(false, cfg.Items, &menuIDs)
+		if err != nil {
+			unregisterWinIDs(menuIDs)
+			destroyWindow(hwnd)
+			mu.Lock()
+			running = false
+			mu.Unlock()
+			return err
+		}
+	}
+
 	mu.Lock()
 	trayClickFn = cfg.OnClick
-	trayDblClickFn = cfg.OnDoubleClick
-	trayRightClickFn = cfg.OnRightClick
+	trayDblClick = cfg.OnDoubleClick
+	trayRightFn = cfg.OnRightClick
 	tip = cfg.Tooltip
 	if tip == "" {
 		tip = cfg.Title
 	}
-	cmdByID = map[uintptr]*cmdEntry{}
-	cmdNext = 0
 	mu.Unlock()
 
-	png := icon
 	hic := uintptr(0)
-	if len(png) > 0 {
-		hic, err = hiconFromPNG(png)
+	if len(icon) > 0 {
+		hic, err = hiconFromPNG(icon)
 		if err != nil {
 			hic = 0
 		}
 	}
 	if hic == 0 {
 		hic = loadIconW(0, idiApplication)
-	}
-
-	hmenu := uintptr(0)
-	if len(cfg.Items) > 0 {
-		hmenu = buildTrayMenu(cfg.Items)
 	}
 
 	n := notifyIconData{}
@@ -478,6 +583,7 @@ func set(id string, icon []byte, cfg Config) error {
 	mu.Lock()
 	trayHwnd = hwnd
 	hMenu = hmenu
+	trayMenuIDs = menuIDs
 	hicon = hic
 	nid = n
 	mu.Unlock()
@@ -518,8 +624,11 @@ func freeTrayResources() {
 		destroyMenu(hMenu)
 		hMenu = 0
 	}
+	ids := trayMenuIDs
+	trayMenuIDs = nil
 	trayHwnd = 0
 	mu.Unlock()
+	unregisterWinIDs(ids)
 }
 
 func detachTray() {
@@ -537,10 +646,12 @@ func detachTray() {
 	running = false
 	ownsLoop = false
 	trayClickFn = nil
-	trayDblClickFn = nil
-	trayRightClickFn = nil
-	cmdByID = nil
+	trayDblClick = nil
+	trayRightFn = nil
+	ids := trayMenuIDs
+	trayMenuIDs = nil
 	mu.Unlock()
+	unregisterWinIDs(ids)
 }
 
 func stop() {
@@ -619,4 +730,135 @@ func bounds() (x, y, w, h int) {
 		return 0, 0, 0, 0
 	}
 	return int(rc.left), int(rc.top), int(rc.right - rc.left), int(rc.bottom - rc.top)
+}
+
+// --- Native application menus and context menus -----------------------------
+
+func setMenu(id string, items []Item) error {
+	return errors.New("systray: on Windows use systray.AttachMenu(hwnd, items) with the window handle from View.Window")
+}
+
+func attachMenu(handle unsafe.Pointer, items []Item) error {
+	hwnd := uintptr(handle)
+	if hwnd == 0 {
+		return errors.New("systray: AttachMenu requires a non-zero window handle (HWND)")
+	}
+	if err := ensureInit(); err != nil {
+		return err
+	}
+	var ids []uint32
+	hmenu, err := buildWinMenu(true, items, &ids)
+	if err != nil {
+		unregisterWinIDs(ids)
+		return err
+	}
+	winMenuMu.Lock()
+	prev := winMenus[hwnd]
+	winMenuMu.Unlock()
+
+	var oldProc uintptr
+	if prev != nil {
+		// Already subclassed on this window: keep the original proc and swap
+		// the menu without installing a second subclass.
+		oldProc = prev.oldProc
+	} else {
+		oldProc = getWindowLongPtrW(hwnd, gwlpWndProc)
+		if oldProc == 0 {
+			destroyMenu(hmenu)
+			unregisterWinIDs(ids)
+			return fmt.Errorf("systray: GetWindowLongPtrW failed for hwnd %#x", hwnd)
+		}
+		if setWindowLongPtrW(hwnd, gwlpWndProc, winProcCB) == 0 {
+			destroyMenu(hmenu)
+			unregisterWinIDs(ids)
+			return fmt.Errorf("systray: SetWindowLongPtrW failed for hwnd %#x", hwnd)
+		}
+	}
+	setWindowMenu(hwnd, hmenu)
+	drawMenuBar(hwnd)
+	winMenuMu.Lock()
+	winMenus[hwnd] = &winMenuState{hwnd: hwnd, hmenu: hmenu, oldProc: oldProc, ids: ids}
+	winMenuMu.Unlock()
+	if prev != nil && prev.hmenu != 0 {
+		destroyMenu(prev.hmenu)
+	}
+	if prev != nil {
+		unregisterWinIDs(prev.ids)
+	}
+	return nil
+}
+
+func removeMenu() {
+	winMenuMu.Lock()
+	states := make([]*winMenuState, 0, len(winMenus))
+	for _, s := range winMenus {
+		states = append(states, s)
+	}
+	winMenus = map[uintptr]*winMenuState{}
+	winMenuMu.Unlock()
+	if len(states) == 0 {
+		return
+	}
+	if setWindowMenu == nil {
+		return
+	}
+	for _, s := range states {
+		setWindowMenu(s.hwnd, 0)
+		if s.oldProc != 0 {
+			setWindowLongPtrW(s.hwnd, gwlpWndProc, s.oldProc)
+		}
+		drawMenuBar(s.hwnd)
+		destroyMenu(s.hmenu)
+		unregisterWinIDs(s.ids)
+	}
+}
+
+func menuOwnerWindow() (uintptr, error) {
+	winMenuMu.Lock()
+	hwnd := menuOwnerHwnd
+	winMenuMu.Unlock()
+	if hwnd != 0 {
+		return hwnd, nil
+	}
+	hInst := getModuleHandleW(nil)
+	hwnd = createWindowExW(0, menuOwnerClass, utf16Ptr("systray menu"), 0, 0, 0, 0, 0, 0, 0, hInst, 0)
+	if hwnd == 0 {
+		return 0, errors.New("systray: CreateWindowExW failed for context menu owner")
+	}
+	winMenuMu.Lock()
+	menuOwnerHwnd = hwnd
+	winMenuMu.Unlock()
+	return hwnd, nil
+}
+
+func showContextMenu(items []Item, x, y int) error {
+	if err := ensureInit(); err != nil {
+		return err
+	}
+	owner, err := menuOwnerWindow()
+	if err != nil {
+		return err
+	}
+	var ids []uint32
+	menu, err := buildWinMenu(false, items, &ids)
+	if err != nil {
+		unregisterWinIDs(ids)
+		return err
+	}
+	defer func() {
+		destroyMenu(menu)
+		unregisterWinIDs(ids)
+	}()
+
+	pt := point{X: int32(x), Y: int32(y)}
+	if x < 0 || y < 0 {
+		getCursorPos(&pt)
+	}
+	setForegroundWindow(owner)
+	cmd := trackPopupMenu(menu, tpmLeftAlign|tpmRightButton|tpmReturnCmd|tpmNoNotify, pt.X, pt.Y, 0, owner, 0)
+	postMessageW(owner, wmNull, 0, 0)
+	if cmd > 0 {
+		activateWinEntry(uint32(cmd))
+	}
+	return nil
 }

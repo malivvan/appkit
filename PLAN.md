@@ -35,14 +35,14 @@
   referenced by another live view.
 - **C5** uses `golang.org/x/sys/unix` `Poll` on the X connection fd plus a wake
   pipe (event-driven) instead of a sleep loop; Linux still cross-builds.
-- **C6** wraps only macOS `menu` construction in an `NSAutoreleasePool` —
+- **C6** wraps only macOS menu construction in an `NSAutoreleasePool` —
   `shortcut_darwin.go` allocates no objc objects (pure Carbon C ABI).
 
 **Verification run (all pass):** `gofmt -l .`, `go vet ./...` (and darwin/windows
-for `menu/`+`shortcut/`), `go test -short ./...`, `go test -run 'Script|Bridge'
+for `systray/`+`shortcut/`), `go test -short ./...`, `go test -run 'Script|Bridge'
 -count=1 .`, `make bench`, `make check-imports`, `make cross cross-bsd`,
 `make cross-android`, `make cmd-build cmd-vet cmd-test`, `make update-build
-update-test`, `make fcm-build fcm-test`, and `go test -race` on `menu/`,
+update-test`, `make fcm-build fcm-test`, and `go test -race` on `systray/`,
 `shortcut/`, `android/`, and `update/`.
 
 ---
@@ -61,7 +61,7 @@ update-test`, `make fcm-build fcm-test`, and `go test -race` on `menu/`,
 | C3 | Minor | `lib_unix_pin.go` | Pinned-response registry only released by GDestroyNotify (no teardown drain) |
 | C4 | Minor | `update/source.go` | `Download` buffers the whole binary (up to 1 GiB) in memory |
 | C5 | Minor | `shortcut/shortcut_linux.go` | 20 ms `XPending` poll per registered hotkey (busy wake loop) |
-| C6 | Minor | `menu/menu_darwin.go`, `shortcut/shortcut_darwin.go` | objc objects allocated without an autorelease pool on the calling goroutine |
+| C6 | Minor | `systray/systray_darwin.go`, `shortcut/shortcut_darwin.go` | objc objects allocated without an autorelease pool on the calling goroutine |
 | C7 | Info | `update/update.go` | `{version}` asset token formatting can mismatch GitHub tag spelling |
 | P1 | Minor | `app_icon.go` | `scaleIconPNG` has no source-dimension cap and uses a naive box filter |
 | P2 | Info | `app_content.go` | Assets re-read from the FS on every request (templates are cached; bytes are not) |
@@ -254,7 +254,7 @@ shared display + goroutine so the cost is amortized. Document the trade-off.
 
 ### C6 — macOS menu/shortcut allocate objc objects without an autorelease pool
 
-**Files:** `menu/menu_darwin.go` (`buildMenu`, `ensureMenuDelegate`),
+**Files:** `systray/systray_darwin.go` (NSMenu construction, `ensureMenuDelegate`),
 `shortcut/shortcut_darwin.go` (NSString/NSMenu allocation if added).
 
 **Problem.** `NSMenu`/`NSMenuItem`/`NSString` objects are `alloc/init`-ed (not
@@ -264,7 +264,7 @@ leaks and may log runtime warnings.
 
 **Fix.** Wrap native construction in an `NSAutoreleasePool` (allocate, `init`,
 `drain`) exactly as `lib_darwin.go` does for view construction, and retain the
-menu/items for the process lifetime via the existing package globals. Add a
+menu items for the process lifetime via the existing package globals. Add a
 comment documenting the ownership model.
 
 ### C7 — `{version}` asset token vs GitHub tag spelling
@@ -324,7 +324,7 @@ the 1 GiB asset cap, and `GITHUB_TOKEN` support (already documented in README).
 ```bash
 gofmt -l .                                   # nothing printed
 go vet ./...                                 # and GOOS=darwin / GOOS=windows
-go test -short ./...                         # and go test -race ./menu/ ./shortcut/ ./android/
+go test -short ./...                         # and go test -race ./systray/ ./shortcut/ ./android/
 go test -run 'Script|Bridge' -count=1 .
 make bench
 make check-imports

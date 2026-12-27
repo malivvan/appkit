@@ -4,10 +4,12 @@ package systray
 
 import (
 	"bytes"
+	"errors"
 	"image"
 	"image/color"
 	"image/png"
 	"testing"
+	"unsafe"
 
 	"github.com/godbus/dbus/v5"
 )
@@ -192,4 +194,27 @@ func TestSNIServiceCallbacks(t *testing.T) {
 	_ = empty.Activate(0, 0)
 	_ = empty.SecondaryActivate(0, 0)
 	_ = empty.ContextMenu(0, 0)
+}
+
+func TestMenuUnsupported(t *testing.T) {
+	items := []Item{
+		{
+			Label:   "File",
+			Submenu: []Item{{Label: "Quit", OnClick: func() {}}},
+		},
+	}
+	if err := SetMenu("test", items); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("SetMenu error = %v, want ErrUnsupported", err)
+	}
+	var dummy byte
+	if err := AttachMenu(unsafe.Pointer(&dummy), items); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("AttachMenu error = %v, want ErrUnsupported", err)
+	}
+	if err := ShowContextMenu(items); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("ShowContextMenu error = %v, want ErrUnsupported", err)
+	}
+	if err := ShowContextMenuAt(items, 10, 20); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("ShowContextMenuAt error = %v, want ErrUnsupported", err)
+	}
+	RemoveMenu() // must not panic
 }

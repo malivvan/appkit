@@ -20,8 +20,8 @@ One declarative Go API gives you:
 - a secure `app://` origin that serves your `io/fs.FS` and renders HTML pages as
   auto-escaped templates
 - typed Go ↔ JavaScript bindings and a two-way event bus
-- native dialogs, notifications, tray icon, clipboard, autostart,
-  single-instance locking, open/reveal, and app icons
+- native dialogs, notifications, system tray, native menus and context menus,
+  clipboard, autostart, single-instance locking, open/reveal, and app icons
 - an opt-in security model: CSP, default-deny per-window capabilities, scoped
   arguments, native navigation/origin policy, and a per-view bridge token
 - a first-class Android backend with a Go `Android.*` API, app events, and a
@@ -45,13 +45,24 @@ This README is the guide to the concepts and the build tooling.
   - [Threading](#threading)
 - [Security](#security)
 - [Window chrome and runtime state](#window-chrome-and-runtime-state)
+  - [Window lifecycle and memory](#window-lifecycle-and-memory)
 - [Performance](#performance)
 - [Desktop services](#desktop-services)
+  - [Native dialogs](#native-dialogs)
+  - [Clipboard](#clipboard)
+  - [Notifications](#notifications)
+  - [Tray](#tray)
+  - [Single instance](#single-instance)
+  - [Autostart](#autostart)
+  - [Open and reveal](#open-and-reveal)
+  - [App icon](#app-icon)
   - [Multi-window](#multi-window)
   - [Auto-update](#auto-update)
   - [Global shortcuts](#global-shortcuts)
   - [Native menus](#native-menus)
+  - [Context menus](#context-menus)
 - [Android](#android)
+  - [How Android apps run](#how-android-apps-run)
   - [Android Go API](#android-go-api)
   - [App events](#app-events)
   - [Special permissions and bound services](#special-permissions-and-bound-services)
@@ -61,8 +72,13 @@ This README is the guide to the concepts and the build tooling.
   - [Toolchain and scaffold layout](#toolchain-and-scaffold-layout)
   - [Release packages](#release-packages)
 - [Demo and testing](#demo-and-testing)
+- [Benchmarks and measurement](#benchmarks-and-measurement)
+  - [Startup measurement (manual procedure)](#startup-measurement-manual-procedure)
+  - [Baseline: Go-side IPC benchmarks](#baseline-go-side-ipc-benchmarks)
+  - [Memory measurement (manual procedure)](#memory-measurement-manual-procedure)
 - [Troubleshooting](#troubleshooting)
 - [Contributing](#contributing)
+- [Platform scope](#platform-scope)
 - [License](#license)
 
 ## Installation
@@ -689,8 +705,8 @@ macOS requires a bundled `.app` the user granted Notification permission).
 
 ### Tray
 
-Declarative tray/menu bar icon. `App.Tray` is installed for the duration of
-`App.Wait`:
+`github.com/malivvan/appkit/systray` puts a declarative icon and menu in the OS
+tray/menu bar. `App.Tray` is installed for the duration of `App.Wait`:
 
 ```go
 app.Tray = &systray.Config{
@@ -706,13 +722,15 @@ app.Tray = &systray.Config{
 }
 ```
 
-`systray.Config` also has `Title`, `OnDoubleClick`, `OnRightClick`; `systray.Item`
-has `Label`, `Icon []byte`, `Checkbox`, `Checked`, `Disabled`, `Separator`,
-`Submenu`, `OnClick`. For manual control use `systray.Set(id, icon, cfg)`,
-`systray.Run(...)`, `systray.Stop()`, `systray.Remove()`, `systray.Bounds()`. Linux uses
-D-Bus StatusNotifierItem, so it works on every freedesktop desktop. Only one
-tray per process: a second `Set`/`Run` returns `systray.ErrAlreadyRunning`;
-unsupported platforms return `systray.ErrUnsupported`.
+`systray.Config` also has `Title`, `OnDoubleClick`, `OnRightClick`. The shared
+`systray.Item` fields and the full tray/menu/context-menu platform matrix are
+documented under [Context menus](#context-menus). For manual control use
+`systray.Set(id, icon, cfg)`, `systray.Run(...)`, `systray.Stop()`,
+`systray.Remove()`, `systray.Bounds()`. Linux uses D-Bus StatusNotifierItem with
+`com.canonical.dbusmenu`, so tray icons and menus work on every freedesktop
+desktop. Only one tray per process: a second `Set`/`Run` returns
+`systray.ErrAlreadyRunning`; unsupported platforms return
+`systray.ErrUnsupported`.
 
 ### Single instance
 
@@ -981,36 +999,69 @@ defer unreg()
 
 ### Native menus
 
-`github.com/malivvan/appkit/menu` installs native application menus. It is purego
-(no cgo); ported from `glaze/menu`. The item model mirrors `systray.Item`.
+`github.com/malivvan/appkit/systray` also installs native application menus and
+pop-up context menus: the tray, native menus and context menus share one `Item`
+model and one purego implementation (no cgo; the native behaviour is ported
+from `glaze/menu` rather than depending on it).
 
 ```go
-import "github.com/malivvan/appkit/menu"
+import "github.com/malivvan/appkit/systray"
 
-items := []menu.Item{
-	{Label: "File", Submenu: []menu.Item{
+items := []systray.Item{
+	{Label: "File", Submenu: []systray.Item{
 		{Label: "New", Key: "Ctrl+N", OnClick: func() { /* ... */ }},
 		{Separator: true},
 		{Label: "Quit", Key: "Cmd+Q", OnClick: app.Quit},
 	}},
-	{Label: "View", Submenu: []menu.Item{
-		{Label: "Dark mode", Checked: true, OnClick: toggleDark},
+	{Label: "View", Submenu: []systray.Item{
+		{Label: "Dark mode", Checkbox: true, Checked: true, OnClick: toggleDark},
 	}},
 }
-_ = menu.Set("app", items) // macOS: global menu bar
-defer menu.Remove()
+_ = systray.SetMenu("app", items) // macOS: global menu bar
+defer systray.RemoveMenu()
 ```
 
 - **macOS:** builds `NSMenu`/`NSMenuItem` and installs the global menu bar
-  (`NSApplication.mainMenu`). Accelerators map to `keyEquivalent` (single
-  characters) and modifier masks.
-- **Windows:** a menu bar is per-window. Use `menu.Attach(hwnd, items)` with the
-  `HWND` from `View.Window(func(wnd unsafe.Pointer) { ... })`; it is only visible
-  on an OS-framed window (`View.Frame = true`). Clicks dispatch via a
-  window-proc `WM_COMMAND` subclass; accelerator text is shown but not wired
-  into an accelerator table.
-- **Linux/BSD/Android:** `Set`/`Attach` return `menu.ErrUnsupported` - use
-  `App.Tray` menus plus an in-page menu bar.
+  (`NSApplication.mainMenu`). Accelerators (`Key`) map to `keyEquivalent`
+  (single characters) and modifier masks.
+- **Windows:** a menu bar is per-window. Use `systray.AttachMenu(hwnd, items)`
+  with the `HWND` from `View.Window(func(wnd unsafe.Pointer) { ... })`; it is only
+  visible on an OS-framed window (`View.Frame = true`). Clicks dispatch via a
+  window-proc `WM_COMMAND` subclass, checkbox state updates in place, and
+  accelerator text is shown (`Label<TAB>Key`) but not wired into an accelerator
+  table. `systray.SetMenu` returns an error directing you to `AttachMenu`.
+- **Linux/BSD/Android:** `SetMenu`/`AttachMenu` return `systray.ErrUnsupported` -
+  use the systray tray menu plus an in-page menu bar there.
+
+### Context menus
+
+`systray.ShowContextMenu(items)` pops up a native context menu at the pointer;
+`systray.ShowContextMenuAt(items, x, y)` opens it at top-left-origin screen
+pixels. Both block until the menu is dismissed and run the selected item's
+`OnClick` before returning; call them on the goroutine that owns the window or
+platform UI loop.
+
+```go
+_ = systray.ShowContextMenu([]systray.Item{
+	{Label: "Copy", Key: "Ctrl+C", OnClick: copySelection},
+	{Label: "Paste", Key: "Ctrl+V", OnClick: pasteClipboard},
+	{Separator: true},
+	{Label: "Inspect", OnClick: openInspector},
+})
+```
+
+The tray menu, native application menu and context menu share `systray.Item`:
+`Label`, `Icon []byte`, `Key`, `Checkbox`, `Checked`, `Disabled`, `Separator`,
+`Submenu`, `OnClick`. Icons render in macOS menus and Linux tray menus; Windows
+menus are text-only.
+
+| Feature | macOS | Windows | Linux/BSD | Android |
+|---|---|---|---|---|
+| Tray icon and menu | `NSStatusItem` | `Shell_NotifyIcon` + popup menu | D-Bus StatusNotifierItem + `com.canonical.dbusmenu` | `ErrUnsupported` |
+| Application menu bar | Global `NSMenu` (`SetMenu`/`AttachMenu`) | Per-window `AttachMenu` | `ErrUnsupported` (use tray/in-page menus) | `ErrUnsupported` |
+| Context menu | `NSMenu` pop-up | `TrackPopupMenu` | `ErrUnsupported` (use tray/in-page menus) | `ErrUnsupported` |
+
+Unsupported platforms return `systray.ErrUnsupported`.
 
 ## Android
 
@@ -1053,6 +1104,9 @@ references to them in `//go:build android` files (see
 | Tool catalog | `Tools() string` - JSON array of `appkit.NativeTool` entries (`name`, `description`, `inputSchema`) describing the `Android.*` capability surface, ready for an external MCP server/gateway to expose |
 | Special access | `HasUsageAccess() bool`, `RequestUsageAccess()`, `UsageStatsJSON(range)`, `UsageEventsJSON(range)`, `HasAllFilesAccess() bool`, `RequestAllFilesAccess()`, `CanInstallUnknownApps() bool`, `RequestInstallUnknownApps()`, `InstallAPK(path)`, `CanWriteSettings() bool`, `RequestWriteSettings()`, `SystemSettingGet(ns, key) string`, `SystemSettingSet(ns, key, value) string`, `HasNotificationPolicyAccess() bool`, `RequestNotificationPolicyAccess()`, `NotificationPolicyJSON() string`, `SetInterruptionFilter(filter int)`, `SetNotificationPolicy(json)`, `CanScheduleExactAlarms() bool`, `RequestExactAlarmAccess()` |
 | Bound services | `RequestAccessibility()`, `NotificationAccessEnabled() bool`, `RequestNotificationAccess()`, `ActiveNotificationsJSON() string`, `StartVPN(json)`, `StopVPN()`, `VPNState() string`, `VPNFile() (*os.File, error)`, `DeviceAdminActive() bool`, `RequestDeviceAdmin()`, `RemoveDeviceAdmin()`, `LockNow()`, `WipeData()`, `Reboot()`, `ResetPassword(pw, flags) bool`, `SetPasswordMinimumLength(n)`, `SetPasswordQuality(q)`, `SetMaximumTimeToLock(ms)`, `SetMaximumFailedPasswordsForWipe(n)`, `HasCallScreeningRole() bool`, `RequestCallScreeningRole()`, `SetCallScreeningHandler(func(string) string)`, `HasBackgroundLocation() bool`, `RequestBackgroundLocation()`, `StartLocationUpdates(json)`, `StopLocationUpdates()`, `FCMSubscribe(topic)`, `FCMUnsubscribe(topic)`, `FCMDeleteToken()` |
+
+appkit does not ship an MCP server or gateway: `Tools()` returns the
+`NativeTool` catalog so an external process can build one.
 
 Complex calls take JSON payloads (documented on each method); asynchronous
 results are delivered to the page through the events bridge as
@@ -1639,6 +1693,10 @@ lint, the full binary/packaging matrix, and publishes a GitHub release for
   engine diagnostics.
 - **macOS notifications do nothing** - UserNotifications require a bundled
   `.app` the user granted permission; otherwise `ErrUnavailable` is returned.
+- **`systray.ErrUnsupported` from menus** - Linux/BSD/Android have no
+  cross-desktop application menu bar or standalone pop-up context menu; use the
+  native tray menu (`systray.Set`/`Run`) plus an in-page menu there. On Windows
+  use `systray.AttachMenu` (with `View.Window`) instead of `SetMenu`.
 - **`appkit.Android` undefined on desktop** - the Android API only compiles for
   `GOOS=android`; guard it in a `//go:build android` file (see
   `demo/platform_android.go`).
@@ -1675,7 +1733,8 @@ make cmd-build cmd-vet cmd-test
 
 Java files live only in `android/template/` (the embedded Android host
 template); desktop changes belong in the root `app_*`, `lib_*`, `bind_*`,
-`view_*` files, and companion packages live under `dialog/`, `notify/`, `systray/`.
+`view_*` files, and companion packages live under `dialog/`, `notify/`, `systray/`
+(tray icon, native menus, context menus).
 
 ## Platform scope
 

@@ -10,6 +10,7 @@ import (
 	_ "image/png"
 	"os"
 	"sync"
+	"unsafe"
 
 	"github.com/godbus/dbus/v5"
 	"github.com/godbus/dbus/v5/introspect"
@@ -673,3 +674,18 @@ func argbFromPNG(data []byte) (w, h int, argb []byte, err error) {
 	}
 	return w, h, argb, nil
 }
+
+// --- Native application menus and context menus -----------------------------
+//
+// Linux/BSD have no cross-desktop application menu bar or standalone pop-up
+// menu API without a toolkit; the native tray menu above (rendered by the
+// StatusNotifierItem host over com.canonical.dbusmenu) is the supported native
+// menu surface.
+
+func setMenu(_ string, _ []Item) error { return ErrUnsupported }
+
+func attachMenu(_ unsafe.Pointer, _ []Item) error { return ErrUnsupported }
+
+func removeMenu() {}
+
+func showContextMenu(_ []Item, _, _ int) error { return ErrUnsupported }

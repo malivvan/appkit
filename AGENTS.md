@@ -94,7 +94,9 @@ the contract: follow it unless a change explicitly and deliberately rewrites it.
   the Android engine and its no-cgo tooling stubs (JNI bridge, `webview` over the
   Android system WebView, `https://appkit.localhost/` content origin).
 - `app_android.go` (`android`) - Android app services: the `Android.*` native
-  feature surface, `OnAppEvent`, and per-platform service stubs.
+  feature surface, `OnAppEvent`, per-platform service stubs, and the
+  `NativeTool`/`Tools()` capability catalog an external automation or MCP
+  gateway can expose. appkit ships no MCP server or gateway of its own.
 - `app_permissions.go` - Android permission catalog, presets and manifest XML
   generators (shared by the runtime and the build tool).
 - `android/` - the build-tool core: `appkit.yml` config (including the `package:`
@@ -115,8 +117,17 @@ the contract: follow it unless a change explicitly and deliberately rewrites it.
   `xvfb-run -a`); on Android desktop-only sections hide themselves and the UI
   adapts to touch/safe areas.
 - `systray/`, `notify/`, `dialog/` - companion packages, each with its own `demo/`.
-- `bench/` - manual startup-breakdown and memory-soak measurement procedures
-  plus the recorded Go IPC benchmark baseline.
+  `systray/` owns the purego desktop shell surfaces: tray icons and their menus
+  (macOS `NSStatusItem`, Windows `Shell_NotifyIcon`, Linux/BSD D-Bus
+  `StatusNotifierItem` + `com.canonical.dbusmenu`), native application menu bars
+  (macOS `SetMenu`/`AttachMenu`, Windows per-window `AttachMenu`) and pop-up
+  context menus (`ShowContextMenu`/`ShowContextMenuAt` on macOS/Windows). One
+  shared `Item` model covers all three; Linux/BSD/Android return
+  `ErrUnsupported` for application menu bars and standalone context menus (their
+  tray menu is native via the `StatusNotifierItem` host).
+- `README.md` - the user guide (concepts, API, CLI, platform notes) including the
+  manual startup/memory measurement procedures and recorded IPC benchmark
+  baseline.
 
 ## Design decisions & boundaries
 
@@ -132,6 +143,13 @@ the contract: follow it unless a change explicitly and deliberately rewrites it.
 - **No runtime geometry mutation** (see rule 5). This is a deliberate boundary,
   not a gap to fill.
 - **One tray per process**; a second `Set`/`Run` returns `ErrAlreadyRunning`.
+  Native menus and context menus live in the same `systray` package
+  (`SetMenu`/`AttachMenu`/`RemoveMenu`, `ShowContextMenu`/`ShowContextMenuAt`);
+  platforms without a clean native menu surface return `ErrUnsupported` instead
+  of falling back to shims.
+- **No bundled MCP gateway.** appkit exposes `appkit.Android.Tools()` (the
+  `NativeTool` catalog) so an external process can build an MCP gateway, but no
+  MCP server, client or gateway lives in this module.
 - **The CLI is a separate module.** `cmd/` has its own `go.mod`
   (`github.com/malivvan/appkit/cmd`, `replace` to `..`), so the packaging
   dependencies (nFPM, winres) never leak into the appkit library module; nothing
