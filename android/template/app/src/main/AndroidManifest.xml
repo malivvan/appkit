@@ -49,8 +49,13 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
+        <!-- Receives notification action taps and inline replies; not exported. -->
+        <receiver
+            android:name=".AppkitNotificationReceiver"
+            android:exported="false" />
 {{FOREGROUND_SERVICE}}
 {{BOOT_RECEIVER}}
+{{PUSH_SERVICE}}
 {{ACCESSIBILITY_SERVICE}}
     </application>
 

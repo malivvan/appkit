@@ -53,6 +53,11 @@ type Options struct {
 	IconData []byte
 
 	Urgency Urgency
+
+	// OnClick, when set, runs when the user activates the notification. It is
+	// currently honoured on Linux/BSD via the session bus ("default" action +
+	// org.freedesktop.Notifications.ActionInvoked); other platforms ignore it.
+	OnClick func()
 }
 
 func (o Options) validate() error {

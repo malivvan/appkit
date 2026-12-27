@@ -172,6 +172,15 @@ func generate(cfg *Config, rootDir string) (*Project, error) {
 	for k, v := range manifestConditionals(cfg) {
 		repl[k] = v
 	}
+	repl["{{PUSH_PLUGINS}}"] = ""
+	repl["{{PUSH_DEPENDENCIES}}"] = ""
+	repl["{{PUSH_ROOT_PLUGIN}}"] = ""
+	if cfg.Push.FCM {
+		repl["{{PUSH_PLUGINS}}"] = "    id 'com.google.gms.google-services'"
+		repl["{{PUSH_DEPENDENCIES}}"] = "    implementation platform('com.google.firebase:firebase-bom:33.1.0')\n" +
+			"    implementation 'com.google.firebase:firebase-messaging'"
+		repl["{{PUSH_ROOT_PLUGIN}}"] = "    id 'com.google.gms.google-services' version '4.4.2' apply false"
+	}
 
 	// Render every template file in memory first, then sync the scaffold once.
 	files := map[string][]byte{}
@@ -193,8 +202,11 @@ func generate(cfg *Config, rootDir string) (*Project, error) {
 			mainTemplate = data
 			return nil
 		}
+		if rel == "app/src/main/java/com/malivvan/appkit/AppkitPushService.java" && !cfg.Push.FCM {
+			return nil
+		}
 		switch rel {
-		case "app/build.gradle", "app/src/main/AndroidManifest.xml", "app/src/main/res/values/strings.xml":
+		case "build.gradle", "app/build.gradle", "app/src/main/AndroidManifest.xml", "app/src/main/res/values/strings.xml":
 			data = substitute(string(data), repl)
 		}
 		files[rel] = data

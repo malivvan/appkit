@@ -118,13 +118,19 @@ func notifyViaDBus(name, title, message string, opts Options) error {
 		hints["image-data"] = dbus.MakeVariant(iconPayloadHint(rgba))
 	}
 	obj := c.Object(notifInterface, notifPath)
+	actions := []string{}
+	if opts.OnClick != nil {
+		// Declaring a "default" action makes the notification clickable; the
+		// server emits ActionInvoked when the user activates it.
+		actions = []string{"default", "Open"}
+	}
 	call := obj.Call(notifInterface+".Notify", 0,
 		name,
 		uint32(0),
 		appIcon,
 		title,
 		message,
-		[]string{},
+		actions,
 		hints,
 		int32(-1),
 	)
@@ -137,7 +143,36 @@ func notifyViaDBus(name, title, message string, opts Options) error {
 		connMu.Unlock()
 		return fmt.Errorf("notify: %w", call.Err)
 	}
+	if opts.OnClick != nil {
+		var id uint32
+		if err := call.Store(&id); err == nil {
+			go waitNotificationAction(c, id, opts.OnClick)
+		}
+	}
 	return nil
+}
+
+// waitNotificationAction listens for the ActionInvoked signal for one
+// notification id and runs onClick when its "default" action fires.
+func waitNotificationAction(c *dbus.Conn, id uint32, onClick func()) {
+	ch := make(chan *dbus.Signal, 4)
+	c.Signal(ch)
+	defer c.RemoveSignal(ch)
+	_ = c.AddMatchSignal(dbus.WithMatchInterface(notifInterface))
+	defer c.RemoveMatchSignal(dbus.WithMatchInterface(notifInterface))
+	for sig := range ch {
+		if sig.Name != notifInterface+".ActionInvoked" || len(sig.Body) < 2 {
+			continue
+		}
+		nid, ok := sig.Body[0].(uint32)
+		if !ok || nid != id {
+			continue
+		}
+		if action, ok := sig.Body[1].(string); ok && action == "default" {
+			onClick()
+		}
+		return
+	}
 }
 
 func notifySendCLI(name, title, message string, opts Options) error {

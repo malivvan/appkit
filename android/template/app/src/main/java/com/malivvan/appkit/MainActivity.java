@@ -111,6 +111,18 @@ public class MainActivity extends AppCompatActivity {
 
         // Load the application
         loadApplication();
+
+        // Route a cold-start deep link / notification tap once the page loads.
+        bridge.handleNewIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (bridge != null) {
+            bridge.handleNewIntent(intent);
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")

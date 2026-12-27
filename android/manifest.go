@@ -47,6 +47,15 @@ const accessibilityServiceDecl = `        <!-- Remote UI control (enabled by the
                 android:resource="@xml/accessibility_service_config" />
         </service>`
 
+const pushServiceDecl = `        <!-- Firebase Cloud Messaging service (enabled by push.fcm in appkit.yml). -->
+        <service
+            android:name=".AppkitPushService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>`
+
 // biometricPermissionRemoval strips the manifests permissions contributed by
 // the androidx.biometric dependency unless the app opts into "biometric".
 const biometricPermissionRemoval = `    <!-- androidx.biometric contributes these permissions; strip them unless requested. -->
@@ -62,6 +71,7 @@ func manifestConditionals(cfg *Config) map[string]string {
 		"{{FOREGROUND_SERVICE}}":    "",
 		"{{BOOT_RECEIVER}}":         "",
 		"{{ACCESSIBILITY_SERVICE}}": "",
+		"{{PUSH_SERVICE}}":          "",
 	}
 	if !permissionKeyEnabled(cfg, "biometric") {
 		out["{{PERMISSION_REMOVALS}}"] = biometricPermissionRemoval
@@ -74,6 +84,9 @@ func manifestConditionals(cfg *Config) map[string]string {
 	}
 	if permissionKeyEnabled(cfg, "accessibility") {
 		out["{{ACCESSIBILITY_SERVICE}}"] = accessibilityServiceDecl
+	}
+	if cfg.Push.FCM {
+		out["{{PUSH_SERVICE}}"] = pushServiceDecl
 	}
 	return out
 }

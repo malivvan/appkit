@@ -44,6 +44,13 @@ type PackageConfig struct {
 	Desktop       bool     // generate .desktop/shortcuts/.app bundle (default true)
 }
 
+// PushConfig controls the opt-in push module. Enabling FCM adds the Firebase
+// Messaging dependency and AppkitPushService to the scaffold; the app must
+// supply google-services.json in its module directory.
+type PushConfig struct {
+	FCM bool
+}
+
 // Config is the full appkit.yml model.
 type Config struct {
 	AppID       string
@@ -58,9 +65,11 @@ type Config struct {
 	Go          GoConfig
 	Build       BuildConfig
 	Package     PackageConfig
+	Push        PushConfig
 	Keystore    string // optional path to a release keystore (env overrides)
 
 	hasPackage bool // whether the package: section was present in the file
+	hasPush    bool // whether the push: section was present in the file
 }
 
 // Default returns the defaults tailored for this machine and the Galaxy A16.
@@ -191,6 +200,12 @@ func Parse(data []byte) (*Config, error) {
 		}
 		if v, ok := p["desktop"]; ok {
 			c.Package.Desktop = asBool(v)
+		}
+	}
+	if p := asMap(tree["push"]); p != nil {
+		c.hasPush = true
+		if v, ok := p["fcm"]; ok {
+			c.Push.FCM = asBool(v)
 		}
 	}
 	if c.Go.Dir == "" {
@@ -365,6 +380,11 @@ func (c *Config) Marshal() string {
 		b.WriteString("\n")
 		b.WriteString("keystore:\n")
 		fmt.Fprintf(&b, "  file: %s\n", quoteIfNeeded(c.Keystore))
+	}
+	if c.Push.FCM || c.hasPush {
+		b.WriteString("\n")
+		b.WriteString("push:\n")
+		fmt.Fprintf(&b, "  fcm: %t\n", c.Push.FCM)
 	}
 	return b.String()
 }

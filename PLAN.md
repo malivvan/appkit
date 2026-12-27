@@ -22,7 +22,7 @@
 | S6 scope symlink/port | ✅ | `resolveScopePath` resolves symlinks on the existing prefix; `normalizedPort` collapses default ports; tests added. |
 | C1 typed-nil error | ✅ | `isNilErrorValue` in `wrapBinding`; test added. |
 | C2 queue backpressure | ✅ | `workQueue.do` caps at 4096 and rejects excess calls with an error reply. |
-| Chat-app closures | ⬜ | See Part C. |
+| Chat-app closures | ✅ | `onNewIntent` + cold-start deep-link routing (`app:newIntent`), rich notifications (id/channel/group/actions/inline reply, `cancelNotification`/`cancelAllNotifications`, `AppkitNotificationReceiver`), desktop notify click (`Options.OnClick` on the session bus), opt-in FCM push (`push: fcm: true`, `AppkitPushService`, `Android.PushToken()`, `common:push` events). |
 | MCP-gateway closures | ⬜ | See Part D. |
 
 **How to execute the remaining steps:** work top-to-bottom through the

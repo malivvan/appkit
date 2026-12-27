@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -30,6 +31,7 @@ import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.BatteryManager;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
@@ -51,6 +53,7 @@ import androidx.appcompat.app.AlertDialog;
 import androidx.biometric.BiometricManager;
 import androidx.biometric.BiometricPrompt;
 import androidx.core.app.NotificationCompat;
+import androidx.core.app.RemoteInput;
 import androidx.core.content.ContextCompat;
 import androidx.fragment.app.FragmentActivity;
 import androidx.security.crypto.EncryptedSharedPreferences;
@@ -82,6 +85,20 @@ public class AppkitBridge {
     }
 
     private static final String ASSET_ORIGIN = "https://appkit.localhost";
+
+    // Notification action/reply extras shared with AppkitNotificationReceiver.
+    public static final String EXTRA_NOTIF_ID = "appkit.notif.id";
+    public static final String EXTRA_NOTIF_ACTION = "appkit.notif.action";
+    public static final String ACTION_NOTIFICATION_ACTION = "com.malivvan.appkit.NOTIF_ACTION";
+    public static final String REPLY_KEY = "appkit.reply";
+
+    // The live bridge instance so the broadcast receiver (same process) can
+    // emit notification-action events without an Activity reference.
+    private static volatile AppkitBridge instance;
+    private static volatile String pendingNotificationEvent;
+    private static volatile String pendingPushEvent;
+    private volatile boolean pageLoaded = false;
+    private String pendingNewIntent = null;
 
     private final Activity activity;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -146,6 +163,7 @@ public class AppkitBridge {
         try {
             nativeInit(this);
             initialized = true;
+            instance = this;
             Log.i(TAG, "Appkit bridge initialized");
         } catch (Exception e) {
             Log.e(TAG, "Failed to initialize Appkit bridge", e);
@@ -218,7 +236,32 @@ public class AppkitBridge {
      */
     public void onPageFinished(String url) {
         setCurrentUrl(url);
+        pageLoaded = true;
         if (initialized) nativeOnPageFinished(url);
+        flushPendingEvents();
+    }
+
+    /**
+     * Flush events that arrived before the page was ready (cold-start deep
+     * links and notification actions).
+     */
+    private void flushPendingEvents() {
+        if (!initialized || !pageLoaded) return;
+        if (pendingNewIntent != null) {
+            String p = pendingNewIntent;
+            pendingNewIntent = null;
+            emitEvent("app:newIntent", p);
+        }
+        String pn = pendingNotificationEvent;
+        if (pn != null) {
+            pendingNotificationEvent = null;
+            emitEvent("common:notificationAction", pn);
+        }
+        String pp = pendingPushEvent;
+        if (pp != null) {
+            pendingPushEvent = null;
+            emitEvent("common:push", pp);
+        }
     }
 
     /**
@@ -309,6 +352,92 @@ public class AppkitBridge {
      */
     public void emitEvent(String name, String json) {
         if (initialized) nativeEmitEvent(name, json);
+    }
+
+    /**
+     * Emit a notification-action event from {@link AppkitNotificationReceiver}.
+     * The bridge instance is reached statically; if the process was
+     * cold-started or the page is not loaded yet, the event is buffered until
+     * the page finishes loading.
+     */
+    public static void emitNotificationEvent(String json) {
+        AppkitBridge b = instance;
+        if (b != null && b.initialized && b.pageLoaded) {
+            b.emitEvent("common:notificationAction", json);
+        } else {
+            pendingNotificationEvent = json;
+        }
+    }
+
+    /**
+     * Emit a push event from {@link AppkitPushService} (token refresh or an
+     * incoming message). Buffered until the page is ready when necessary.
+     */
+    public static void emitPushEvent(String json) {
+        AppkitBridge b = instance;
+        if (b != null && b.initialized && b.pageLoaded) {
+            b.emitEvent("common:push", json);
+        } else {
+            pendingPushEvent = json;
+        }
+    }
+
+    /**
+     * Cached FCM registration token (empty when the push module is disabled or
+     * no token has arrived yet). Backs Android.PushToken().
+     */
+    public String getPushToken() {
+        try {
+            SharedPreferences p = activity.getSharedPreferences("appkit_push", Context.MODE_PRIVATE);
+            String t = p.getString("token", "");
+            return t != null ? t : "";
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /**
+     * Route a launch/new intent (notification tap, deep link) to Go/JS as an
+     * "app:newIntent" event. Called from onCreate (cold start) and onNewIntent.
+     */
+    public void handleNewIntent(Intent intent) {
+        String json = launchIntentJson(intent);
+        if (json == null) return;
+        if (initialized && pageLoaded) {
+            emitEvent("app:newIntent", json);
+        } else {
+            pendingNewIntent = json;
+        }
+    }
+
+    /**
+     * Build a JSON description of an intent's data/extras, or null when the
+     * intent carries nothing meaningful (e.g. the plain launcher intent).
+     */
+    private String launchIntentJson(Intent intent) {
+        if (intent == null) return null;
+        try {
+            Uri data = intent.getData();
+            Bundle extras = intent.getExtras();
+            boolean meaningful = data != null || (extras != null && !extras.isEmpty());
+            if (!meaningful) return null;
+            JSONObject o = new JSONObject();
+            if (data != null) o.put("url", data.toString());
+            String action = intent.getAction();
+            if (action != null) o.put("action", action);
+            if (extras != null) {
+                JSONObject ex = new JSONObject();
+                for (String key : extras.keySet()) {
+                    Object val = extras.get(key);
+                    if (val != null) ex.put(key, String.valueOf(val));
+                }
+                if (ex.length() > 0) o.put("extras", ex);
+            }
+            return o.toString();
+        } catch (Exception e) {
+            Log.e(TAG, "launchIntentJson failed", e);
+            return null;
+        }
     }
 
     /**
@@ -838,8 +967,12 @@ public class AppkitBridge {
     }
 
     /**
-     * Post a local notification. json: {"title","body"}. Requests the
-     * POST_NOTIFICATIONS runtime permission on Android 13+.
+     * Post a local notification. Rich JSON fields (all optional):
+     * {"title","body","id","channel","channelName","importance":"low|default|high",
+     *  "group","groupSummary","ongoing","autoCancel","silent","color":"#RRGGBB",
+     *  "actions":[{"title","action"}],"reply":bool,"replyLabel"}. Requests the
+     * POST_NOTIFICATIONS runtime permission on Android 13+. Action taps and
+     * inline replies arrive as the "common:notificationAction" event.
      */
     public void postNotification(final String json) {
         mainHandler.post(() -> {
@@ -847,12 +980,16 @@ public class AppkitBridge {
                 JSONObject opts = new JSONObject(json);
                 String title = opts.optString("title", "Notification");
                 String body = opts.optString("body", "");
-                String channelId = "appkit_default";
+                String channelId = opts.optString("channel", "appkit_default");
+                String channelName = opts.optString("channelName", "General");
+                int importance = NotificationManager.IMPORTANCE_DEFAULT;
+                String imp = opts.optString("importance", "default");
+                if ("low".equals(imp)) importance = NotificationManager.IMPORTANCE_LOW;
+                else if ("high".equals(imp)) importance = NotificationManager.IMPORTANCE_HIGH;
                 NotificationManager nm =
                         (NotificationManager) activity.getSystemService(Context.NOTIFICATION_SERVICE);
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    NotificationChannel ch = new NotificationChannel(
-                            channelId, "General", NotificationManager.IMPORTANCE_DEFAULT);
+                    NotificationChannel ch = new NotificationChannel(channelId, channelName, importance);
                     nm.createNotificationChannel(ch);
                 }
                 if (Build.VERSION.SDK_INT >= 33 && activity.checkSelfPermission(
@@ -860,17 +997,115 @@ public class AppkitBridge {
                     activity.requestPermissions(
                             new String[]{"android.permission.POST_NOTIFICATIONS"}, 1001);
                 }
-                Notification n = new NotificationCompat.Builder(activity, channelId)
+                int id = opts.has("id") ? opts.optInt("id")
+                        : (int) (System.currentTimeMillis() & 0x0fffffff);
+                boolean autoCancel = opts.optBoolean("autoCancel", true);
+                boolean ongoing = opts.optBoolean("ongoing", false);
+                boolean silent = opts.optBoolean("silent", false);
+                String group = opts.optString("group", "");
+                boolean groupSummary = opts.optBoolean("groupSummary", false);
+
+                NotificationCompat.Builder b = new NotificationCompat.Builder(activity, channelId)
                         .setSmallIcon(android.R.drawable.ic_dialog_info)
                         .setContentTitle(title)
                         .setContentText(body)
-                        .setAutoCancel(true)
-                        .build();
-                nm.notify((int) (System.currentTimeMillis() & 0x0fffffff), n);
-                emitEvent("common:notification", "{\"ok\":true}");
+                        .setAutoCancel(autoCancel)
+                        .setOngoing(ongoing);
+                if (silent) {
+                    b.setSilent(true);
+                }
+                if (!group.isEmpty()) {
+                    b.setGroup(group);
+                    if (groupSummary) b.setGroupSummary(true);
+                }
+                if (opts.has("color")) {
+                    try {
+                        b.setColor(android.graphics.Color.parseColor(opts.optString("color")));
+                    } catch (Exception ignored) {
+                    }
+                }
+                Intent launch = activity.getPackageManager()
+                        .getLaunchIntentForPackage(activity.getPackageName());
+                if (launch != null) {
+                    b.setContentIntent(PendingIntent.getActivity(
+                            activity, id, launch, pendingFlags(false)));
+                }
+                JSONArray actions = opts.optJSONArray("actions");
+                if (actions != null) {
+                    for (int i = 0; i < actions.length(); i++) {
+                        JSONObject a = actions.optJSONObject(i);
+                        if (a == null) continue;
+                        String aTitle = a.optString("title", "Action");
+                        String aAction = a.optString("action", "action" + i);
+                        Intent ai = new Intent(activity, AppkitNotificationReceiver.class)
+                                .setAction(ACTION_NOTIFICATION_ACTION)
+                                .putExtra(EXTRA_NOTIF_ID, id)
+                                .putExtra(EXTRA_NOTIF_ACTION, aAction);
+                        PendingIntent pi = PendingIntent.getBroadcast(
+                                activity, id * 31 + i, ai, pendingFlags(false));
+                        b.addAction(0, aTitle, pi);
+                    }
+                }
+                if (opts.optBoolean("reply", false)) {
+                    String replyLabel = opts.optString("replyLabel", "Reply");
+                    RemoteInput remote = new RemoteInput.Builder(REPLY_KEY)
+                            .setLabel(replyLabel).build();
+                    Intent ri = new Intent(activity, AppkitNotificationReceiver.class)
+                            .setAction(ACTION_NOTIFICATION_ACTION)
+                            .putExtra(EXTRA_NOTIF_ID, id)
+                            .putExtra(EXTRA_NOTIF_ACTION, "reply");
+                    PendingIntent replyPi = PendingIntent.getBroadcast(
+                            activity, id, ri, pendingFlags(true));
+                    NotificationCompat.Action replyAction = new NotificationCompat.Action.Builder(
+                            0, replyLabel, replyPi).addRemoteInput(remote).build();
+                    b.addAction(replyAction);
+                }
+                nm.notify(id, b.build());
+                emitEvent("common:notification", "{\"ok\":true,\"id\":" + id + "}");
             } catch (Exception e) {
                 Log.e(TAG, "postNotification failed", e);
                 emitEvent("common:notification", "{\"ok\":false}");
+            }
+        });
+    }
+
+    /**
+     * PendingIntent flags: immutable for ordinary actions, mutable only where
+     * the system must attach RemoteInput results (API 31+). On API 23-30 a
+     * mutable PendingIntent is the default, so no flag is set.
+     */
+    private static int pendingFlags(boolean mutable) {
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            flags |= mutable ? PendingIntent.FLAG_MUTABLE : PendingIntent.FLAG_IMMUTABLE;
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !mutable) {
+            flags |= PendingIntent.FLAG_IMMUTABLE;
+        }
+        return flags;
+    }
+
+    /** Dismiss the notification with the given id. */
+    public void cancelNotification(final int id) {
+        mainHandler.post(() -> {
+            try {
+                NotificationManager nm =
+                        (NotificationManager) activity.getSystemService(Context.NOTIFICATION_SERVICE);
+                nm.cancel(id);
+            } catch (Exception e) {
+                Log.e(TAG, "cancelNotification failed", e);
+            }
+        });
+    }
+
+    /** Dismiss every notification posted by the app. */
+    public void cancelAllNotifications() {
+        mainHandler.post(() -> {
+            try {
+                NotificationManager nm =
+                        (NotificationManager) activity.getSystemService(Context.NOTIFICATION_SERVICE);
+                nm.cancelAll();
+            } catch (Exception e) {
+                Log.e(TAG, "cancelAllNotifications failed", e);
             }
         });
     }

@@ -92,9 +92,32 @@ func (androidManager) BiometricAuthenticate(reason string) {
 	androidBridgeVoidString("authenticate", reason)
 }
 
-// Notify posts a local notification. JSON: {"title","body"}.
+// Notify posts a local notification. JSON: {"title","body"}. Rich optional
+// fields (channel/channelName/importance, group, ongoing, silent, color,
+// actions, reply) are forwarded to the Android notification builder. Requests
+// POST_NOTIFICATIONS on Android 13+. The posted id is reported in the
+// "common:notification" event; action taps and inline replies arrive as
+// "common:notificationAction" events.
 func (androidManager) Notify(jsonPayload string) {
 	androidBridgeVoidString("postNotification", jsonPayload)
+}
+
+// CancelNotification dismisses the notification with the given id.
+func (androidManager) CancelNotification(id int) {
+	androidBridgeVoidInt("cancelNotification", id)
+}
+
+// CancelAllNotifications dismisses every notification posted by the app.
+func (androidManager) CancelAllNotifications() {
+	androidBridgeVoid("cancelAllNotifications")
+}
+
+// PushToken returns the cached FCM registration token, or "" when the push
+// module is disabled or no token has arrived yet. Requires the opt-in
+// `push: { fcm: true }` section in appkit.yml.
+func (androidManager) PushToken() string {
+	s, _ := androidBridgeString("getPushToken")
+	return s
 }
 
 // SecureSet stores a key-value pair in encrypted storage.
