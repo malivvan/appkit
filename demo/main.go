@@ -80,6 +80,16 @@ func main() {
 	_ = debug
 
 	app := &appkit.App{Name: "Appkit Demo", Exit: true}
+	app.Security = appkit.Security{
+		Strict: true,
+		CSP: "default-src 'self' app:; script-src 'self' app:; style-src 'self' 'unsafe-inline' app:; " +
+			"img-src 'self' data: app:; font-src 'self' app:; connect-src 'self' app:; " +
+			"object-src 'none'; base-uri 'self'; form-action 'self'",
+		Capabilities: []appkit.Capability{{
+			Windows:     []string{"main"},
+			Permissions: demoPermissions(),
+		}},
+	}
 
 	var w *appkit.View
 	if *trayFn && !*selftest {
@@ -264,6 +274,7 @@ func main() {
 	}
 	view := &appkit.View{
 		Debug:  true,
+		Label:  "main",
 		Frame:  *frame,
 		Width:  1000,
 		Height: 680,
@@ -357,4 +368,30 @@ func summarize(reports []testReport) int {
 		return 0
 	}
 	return 1
+}
+
+// demoPermissions grants exactly the bindings the demo page uses, plus the
+// events bridge, to the "main" window. Keeping the list explicit proves the
+// default-deny capability model: a binding missing here is unreachable from
+// the page.
+func demoPermissions() []appkit.PermissionGrant {
+	names := []string{
+		"demoPlatform",
+		"demoAdd", "demoEcho",
+		"demo.clock", "demo.mark", "demo.meta", "demo.pair", "demo.theme",
+		"demo.counter", "demo.setp", "demo.setpState",
+		"demoEmitGo",
+		"demoCopyText", "demoPaste", "demoNotify",
+		"demoAutostartState", "demoAutostartSet",
+		"demoDialog", "demoOpen", "demoReveal",
+		"demoExit", "demoMinimize", "demoMaximize", "demoReady", "demoReport",
+		"demoAndroidInfo", "demoAndroidSafeArea", "demoAndroidShare", "demoAndroidHaptic",
+		"demoAndroidKeepAwake", "demoAndroidStatusBar", "demoAndroidOrientation",
+		"events",
+	}
+	grants := make([]appkit.PermissionGrant, 0, len(names))
+	for _, name := range names {
+		grants = append(grants, appkit.PermissionGrant{Identifier: name})
+	}
+	return grants
 }
