@@ -5,9 +5,12 @@ the contract: follow it unless a change explicitly and deliberately rewrites it.
 
 ## Hard rules
 
-1. **No cgo - ever.** All platform interaction goes through `purego` (runtime
-   `dlopen` / `LoadLibrary`) or existing bindings. Any GOOS/GOARCH must
-   cross-build from any host with `CGO_ENABLED=0`.
+1. **No cgo - except the Android JNI bridge.** All *desktop* platform interaction
+   goes through `purego` (runtime `dlopen` / `LoadLibrary`) or existing bindings;
+   every desktop GOOS/GOARCH must cross-build from any host with `CGO_ENABLED=0`.
+   The single exception is the Android backend (`//go:build android && cgo`),
+   because JNI `//export` symbols have no purego equivalent; it is compiled only by
+   the Android build tool, never on the host.
 2. **Root `*.go` files are prefixed `app_`, `lib_`, `bind_`, or `view_`.** No
    exceptions: a new root file must pick a prefix, and the package doc lives on
    `app_core.go`. Subpackages (`dialog/`, `notify/`, `tray/`, `demo/`) are not
@@ -70,11 +73,24 @@ the contract: follow it unless a change explicitly and deliberately rewrites it.
 - `view_core.go` - `View`/window API: declarative `View`, `App.Show`, `State`,
   `View.Dialog`, the CSS drag-region tracker, and the shared `webview` handle
   methods.
-- `lib_darwin.go` / `lib_unix.go` / `lib_windows.go` - the per-platform engine:
-  every direct platform-API call (WKWebView via objc, WebKitGTK via GTK, WebView2
-  + Win32/COM). **No engine-independent code belongs here.**
+- `lib_darwin.go` / `lib_unix.go` / `lib_windows.go` / `lib_android.go` - the
+  per-platform engine: every direct platform-API call (WKWebView via objc,
+  WebKitGTK via GTK, WebView2 + Win32/COM, Android system WebView via JNI).
+  **No engine-independent code belongs here.**
+- `lib_android.go` (`android && cgo`) / `lib_android_nocgo.go` (`android && !cgo`) -
+  the Android engine and its no-cgo tooling stubs (JNI bridge, `webview` over the
+  Android system WebView, `https://appkit.localhost/` content origin).
+- `app_android.go` (`android`) - Android app services: the `Android.*` native
+  feature surface, `OnAppEvent`, and per-platform service stubs.
+- `app_permissions.go` - Android permission catalog, presets and manifest XML
+  generators (shared by the runtime and the build tool).
 - `lib_windows_{386,amd64,arm64}.go` - the architecture-specific `putBounds`
   FFI shim.
+- `android/` - the Android build tool: `appkit.yml` config, Gradle project
+  generation, NDK compile, Gradle assemble, toolchain doctor/install, and the
+  embedded Gradle/Java template (`android/template/`, package `com.malivvan.appkit`).
+- `cmd/` - the Android build CLI (`cmd/main.go`, `cmd/ui.go`).
+- `example/` - nested Go module example app.
 - `demo/` - showcase app with `--selftest` (drives a real view; headless via
   `xvfb-run -a`).
 - `tray/`, `notify/`, `dialog/` - companion packages, each with its own `demo/`.
@@ -114,6 +130,12 @@ the contract: follow it unless a change explicitly and deliberately rewrites it.
   `http://localhost` torn down after the first page load. First-click behavior:
   `FirstMouse` subclasses `acceptsFirstMouse:`; `Focus` beats `Raise` for taking
   back focus without stealing keystrokes.
+- **Android:** the system WebView across a JNI bridge to a small Java host
+  (package `com.malivvan.appkit`). `WebViewAssetLoader` requires an https origin,
+  so `App.FS` is served at `https://appkit.localhost/` (in-process, no open
+  ports) instead of `app://`. `GOOS=android` also matches the `linux`/`unix`
+  build tags, so the desktop unix files carry `&& !android`. One fullscreen view
+  per process; window chrome/reveal/autostart return `ErrUnsupported`.
 
 ## Binding semantics
 
@@ -149,10 +171,11 @@ the contract: follow it unless a change explicitly and deliberately rewrites it.
 
 ```bash
 gofmt -l .                                   # must print nothing
-go vet ./...                                 # and GOOS=darwin / GOOS=windows
-golangci-lint run ./...                      # 0 issues; also GOOS=darwin/windows
+go vet ./...                                 # and GOOS=darwin / GOOS=windows / GOOS=android
+golangci-lint run ./...                      # 0 issues; also GOOS=darwin/windows/android
 go test -race ./...                          # linux
 go test -run 'Script|Bridge' -count=1 .      # JS bridge behaviour
 make check-imports                           # no net/http or crypto/tls imports
 make cross cross-bsd                         # full build matrix
+CGO_ENABLED=0 GOOS=android go build ./...    # Android tooling path
 ```

@@ -1,4 +1,4 @@
-//go:build linux || freebsd || netbsd
+//go:build (linux || freebsd || netbsd) && !android
 
 package dialog
 

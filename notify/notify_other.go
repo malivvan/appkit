@@ -1,4 +1,4 @@
-//go:build !darwin && !windows && !linux && !freebsd && !netbsd
+//go:build android || (!darwin && !windows && !linux && !freebsd && !netbsd)
 
 package notify
 

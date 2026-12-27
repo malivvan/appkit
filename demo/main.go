@@ -1,3 +1,5 @@
+//go:build !android
+
 // Command demo is the appkit showcase: a real window with custom chrome that
 // exercises windows, bindings, events, dialogs, clipboard, tray, notifications
 // and autostart. Run with -selftest for an automated pass/fail.

@@ -302,6 +302,14 @@ func (a *App) Reveal(path string) error {
 // ErrScheme is returned by App.Open for a URL whose scheme is not permitted.
 var ErrScheme = errors.New("appkit: refused URL scheme")
 
+// ErrUnsupported is returned by a feature the current platform cannot cleanly
+// support (for example window chrome, reveal or autostart on Android).
+var ErrUnsupported = errors.New("appkit: feature not supported on this platform")
+
+// ErrMultipleViews is returned by App.Show when the platform supports only one
+// view (Android hosts a single fullscreen Activity).
+var ErrMultipleViews = errors.New("appkit: only one view is supported on this platform")
+
 var permittedSchemes = map[string]bool{
 	"http":   true,
 	"https":  true,

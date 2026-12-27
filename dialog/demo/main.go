@@ -1,3 +1,5 @@
+//go:build !android
+
 // Command demo is a minimal dialog showcase.
 package main
 
