@@ -127,7 +127,7 @@ Same Go types/signatures as desktop (parity is automatic); Android-specific beha
   cleared.
 - [x] **Phase 1** — `AGENTS.md` cgo carve-out + Android notes; `ErrUnsupported`/
   `ErrMultipleViews`; `.gitignore`.
-- [ ] **Phase 2** — `app_permissions.go` + tests.
+- [x] **Phase 2** — `app_permissions.go` + tests.
 - [x] **Phase 3** — Android backend (`lib_android.go`, `lib_android_nocgo.go`,
   `app_android.go`). Host + `GOOS=android CGO_ENABLED=0 go build`, and real
   `GOOS=android GOARCH=arm64 CGO_ENABLED=1` NDK cgo compile all pass.
