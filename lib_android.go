@@ -895,3 +895,29 @@ func Java_com_malivvan_appkit_AppkitBridge_nativeFilePickerDone(env *C.JNIEnv, o
 //export Java_com_malivvan_appkit_AppkitBridge_nativeMainThreadCallback
 func Java_com_malivvan_appkit_AppkitBridge_nativeMainThreadCallback(env *C.JNIEnv, obj C.jobject, callbackID C.jint) {
 }
+
+//export Java_com_malivvan_appkit_AppkitAccessibilityService_nativeAccessibilityEvent
+func Java_com_malivvan_appkit_AppkitAccessibilityService_nativeAccessibilityEvent(env *C.JNIEnv, obj C.jobject, jname C.jstring, jjson C.jstring) {
+	cName := C.jstringToC(env, jname)
+	name := ""
+	if cName != nil {
+		name = C.GoString(cName)
+		C.releaseJString(env, jname, cName)
+	}
+	cJSON := C.jstringToC(env, jjson)
+	jsonStr := ""
+	if cJSON != nil {
+		jsonStr = C.GoString(cJSON)
+		C.releaseJString(env, jjson, cJSON)
+	}
+	emitAppEvent(AppEventType(name), jsonStr)
+}
+
+//export Java_com_malivvan_appkit_AppkitAccessibilityService_nativeAccessibilityState
+func Java_com_malivvan_appkit_AppkitAccessibilityService_nativeAccessibilityState(env *C.JNIEnv, obj C.jobject, jconnected C.jboolean) {
+	payload := "{\"connected\":false}"
+	if jconnected != 0 {
+		payload = "{\"connected\":true}"
+	}
+	emitAppEvent(EventAccessibilityState, payload)
+}

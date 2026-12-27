@@ -23,7 +23,7 @@
 | C1 typed-nil error | ✅ | `isNilErrorValue` in `wrapBinding`; test added. |
 | C2 queue backpressure | ✅ | `workQueue.do` caps at 4096 and rejects excess calls with an error reply. |
 | Chat-app closures | ✅ | `onNewIntent` + cold-start deep-link routing (`app:newIntent`), rich notifications (id/channel/group/actions/inline reply, `cancelNotification`/`cancelAllNotifications`, `AppkitNotificationReceiver`), desktop notify click (`Options.OnClick` on the session bus), opt-in FCM push (`push: fcm: true`, `AppkitPushService`, `Android.PushToken()`, `common:push` events). |
-| MCP-gateway closures | ⬜ | See Part D. |
+| MCP-gateway closures | ✅ | Accessibility event/state forwarding to Go/JS (`android:accessibilityEvent`, `android:accessibilityState` via JNI exports); UI-tree snapshot + `findNodes` + node actions (`click`/`longClick`/`scroll`/`focus`/`setText`); screenshot capture (`common:screenshot`, Android 11+); `Android.Accessibility*` API; `Android.Tools()` JSON-Schema catalog; `mcp/` stdio JSON-RPC server + `demo/mcpgateway` example. |
 
 **How to execute the remaining steps:** work top-to-bottom through the
 "Appendix — how to act on this (ordered)" list. Each batch below was landed as

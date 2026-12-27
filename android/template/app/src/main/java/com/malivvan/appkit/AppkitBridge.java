@@ -1933,4 +1933,32 @@ public class AppkitBridge {
             }
         });
     }
+
+    /** True when the accessibility service is enabled and connected. */
+    public boolean accessibilityConnected() {
+        return AppkitAccessibilityService.isConnected();
+    }
+
+    /** Active window's accessibility tree as JSON ({"ok":true,"window":...}). */
+    public String accessibilitySnapshot() {
+        return AppkitAccessibilityService.snapshot();
+    }
+
+    /** Find nodes whose text/desc/id contains query as JSON ({"ok":true,"matches":[...]}). */
+    public String accessibilityFind(final String query) {
+        return AppkitAccessibilityService.findNodes(query);
+    }
+
+    /** Perform a node action (click/longClick/scroll/focus/setText). */
+    public void accessibilityNodeAction(final String json) {
+        mainHandler.post(() -> {
+            boolean ok = AppkitAccessibilityService.nodeAction(json);
+            emitEvent("common:accessibility", "{\"ok\":" + ok + ",\"op\":\"nodeAction\"}");
+        });
+    }
+
+    /** Capture a screenshot; the result arrives as the "common:screenshot" event. */
+    public void accessibilityScreenshot() {
+        mainHandler.post(() -> AppkitAccessibilityService.screenshot());
+    }
 }

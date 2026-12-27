@@ -159,7 +159,7 @@ func waitNotificationAction(c *dbus.Conn, id uint32, onClick func()) {
 	c.Signal(ch)
 	defer c.RemoveSignal(ch)
 	_ = c.AddMatchSignal(dbus.WithMatchInterface(notifInterface))
-	defer c.RemoveMatchSignal(dbus.WithMatchInterface(notifInterface))
+	defer func() { _ = c.RemoveMatchSignal(dbus.WithMatchInterface(notifInterface)) }()
 	for sig := range ch {
 		if sig.Name != notifInterface+".ActionInvoked" || len(sig.Body) < 2 {
 			continue

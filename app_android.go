@@ -373,6 +373,9 @@ const (
 	EventThemeChanged   AppEventType = "android:ThemeChanged"
 	EventScreenLocked   AppEventType = "android:ScreenLocked"
 	EventScreenUnlocked AppEventType = "android:ScreenUnlocked"
+
+	EventAccessibilityEvent AppEventType = "android:accessibilityEvent"
+	EventAccessibilityState AppEventType = "android:accessibilityState"
 )
 
 type appEventSub struct {
@@ -478,4 +481,168 @@ func sendInstanceMessage(_ string, _ []string) error { return nil }
 func platformWebViewVersion() string {
 	v, _ := androidBridgeString("getWebViewVersion")
 	return v
+}
+
+// --- Accessibility / MCP gateway surface ------------------------------------
+
+// AccessibilityConnected reports whether the accessibility service is enabled
+// and connected. Requires the accessibility permission key.
+func (androidManager) AccessibilityConnected() bool {
+	return androidBridgeBool("accessibilityConnected")
+}
+
+// AccessibilitySnapshot returns the active window's accessibility tree as JSON
+// ({"ok":true,"window":{...}}). Each node carries a "key" path usable with
+// AccessibilityNodeAction.
+func (androidManager) AccessibilitySnapshot() string {
+	s, _ := androidBridgeString("accessibilitySnapshot")
+	return s
+}
+
+// AccessibilityFind returns nodes whose text/content-description/view-id
+// contains query, as JSON ({"ok":true,"matches":[...]}).
+func (androidManager) AccessibilityFind(query string) string {
+	s, _ := androidBridgeStringString("accessibilityFind", query)
+	return s
+}
+
+// AccessibilityNodeAction performs an action on a node addressed by its
+// snapshot key. json: {"key":"0/1/2","action":"click|longClick|scrollForward|scrollBackward|focus|setText","text":"..."}.
+func (androidManager) AccessibilityNodeAction(jsonPayload string) {
+	androidBridgeVoidString("accessibilityNodeAction", jsonPayload)
+}
+
+// AccessibilityScreenshot captures the screen (Android 11+); the result
+// arrives as the "common:screenshot" event ({"ok":true,"mime":"image/png","data":"<base64>"}).
+func (androidManager) AccessibilityScreenshot() {
+	androidBridgeVoid("accessibilityScreenshot")
+}
+
+// NativeTool describes one Android.* capability in a form an MCP gateway can
+// expose directly (name, description, JSON Schema for the input object).
+type NativeTool struct {
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	InputSchema map[string]any `json:"inputSchema"`
+}
+
+func androidObjectSchema(props map[string]any, required ...string) map[string]any {
+	s := map[string]any{"type": "object", "properties": props}
+	if len(required) > 0 {
+		s["required"] = required
+	}
+	return s
+}
+
+func androidStringSchema(desc string) map[string]any {
+	return map[string]any{"type": "string", "description": desc}
+}
+
+func androidObjectPropSchema(desc string) map[string]any {
+	return map[string]any{"type": "object", "description": desc}
+}
+
+var nativeToolCatalog = []NativeTool{
+	{
+		Name:        "android.performGlobalAction",
+		Description: "Perform an accessibility global action.",
+		InputSchema: androidObjectSchema(map[string]any{
+			"action": androidStringSchema("back|home|recents|notifications|quicksettings|power|lock|screenshot"),
+		}, "action"),
+	},
+	{
+		Name:        "android.dispatchGesture",
+		Description: "Dispatch a gesture (tap/swipe/longpress) via the accessibility service.",
+		InputSchema: androidObjectSchema(map[string]any{
+			"gestures": map[string]any{
+				"type":        "array",
+				"description": "Gesture list: {type,x,y,x2?,y2?,duration?}",
+				"items":       map[string]any{"type": "object"},
+			},
+		}, "gestures"),
+	},
+	{
+		Name:        "android.accessibilitySnapshot",
+		Description: "Return the active window's accessibility tree as JSON.",
+		InputSchema: androidObjectSchema(map[string]any{}),
+	},
+	{
+		Name:        "android.accessibilityFind",
+		Description: "Find accessibility nodes matching a text/content-description/view-id query.",
+		InputSchema: androidObjectSchema(map[string]any{
+			"query": androidStringSchema("Substring to match"),
+		}, "query"),
+	},
+	{
+		Name:        "android.accessibilityNodeAction",
+		Description: "Perform an action (click/longClick/scroll/focus/setText) on a node identified by its snapshot key.",
+		InputSchema: androidObjectSchema(map[string]any{
+			"key":    androidStringSchema("Node key from a snapshot, e.g. 0/1/2"),
+			"action": androidStringSchema("click|longClick|scrollForward|scrollBackward|focus|setText"),
+			"text":   androidStringSchema("Text to set for setText"),
+		}, "key", "action"),
+	},
+	{
+		Name:        "android.accessibilityScreenshot",
+		Description: "Capture a screenshot (Android 11+); result is delivered as the common:screenshot event.",
+		InputSchema: androidObjectSchema(map[string]any{}),
+	},
+	{
+		Name:        "android.notify",
+		Description: "Post a local notification (supports actions, inline reply, channels and groups).",
+		InputSchema: androidObjectSchema(map[string]any{
+			"title": androidStringSchema("Notification title"),
+			"body":  androidStringSchema("Notification body"),
+			"json":  androidStringSchema("Full options JSON (overrides title/body)"),
+		}),
+	},
+	{
+		Name:        "android.share",
+		Description: "Present the system share chooser.",
+		InputSchema: androidObjectSchema(map[string]any{
+			"text": androidStringSchema("Text to share"),
+			"url":  androidStringSchema("URL to share"),
+		}),
+	},
+	{
+		Name:        "android.openURL",
+		Description: "Open a URL in the system browser.",
+		InputSchema: androidObjectSchema(map[string]any{
+			"url": androidStringSchema("URL to open"),
+		}, "url"),
+	},
+	{
+		Name:        "android.secureGet",
+		Description: "Read a value from encrypted storage.",
+		InputSchema: androidObjectSchema(map[string]any{
+			"key": androidStringSchema("Storage key"),
+		}, "key"),
+	},
+	{
+		Name:        "android.secureSet",
+		Description: "Store a value in encrypted storage.",
+		InputSchema: androidObjectSchema(map[string]any{
+			"key":   androidStringSchema("Storage key"),
+			"value": androidStringSchema("Value to store"),
+		}, "key", "value"),
+	},
+	{
+		Name:        "android.getLocation",
+		Description: "Request a one-shot location fix; result arrives as the common:location event.",
+		InputSchema: androidObjectSchema(map[string]any{}),
+	},
+	{
+		Name:        "android.checkPermission",
+		Description: "Report whether a runtime permission (by canonical key) is granted.",
+		InputSchema: androidObjectSchema(map[string]any{
+			"key": androidStringSchema("Permission key from the catalog"),
+		}, "key"),
+	},
+}
+
+// Tools returns the Android native capability catalog as a JSON array, for an
+// MCP server/gateway to generate its tool list.
+func (androidManager) Tools() string {
+	data, _ := json.Marshal(nativeToolCatalog)
+	return string(data)
 }
