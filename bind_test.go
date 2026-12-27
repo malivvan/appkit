@@ -5,8 +5,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestBindEntryFuncBindsDirectly(t *testing.T) {
@@ -737,5 +739,147 @@ func TestWrapBindingTypedNilError(t *testing.T) {
 	}
 	if res != 7 {
 		t.Fatalf("value = %v, want 7", res)
+	}
+}
+
+func TestIsAccessorSlot(t *testing.T) {
+	for _, n := range []string{"x\x00get", "x\x00set"} {
+		if !isAccessorSlot(n) {
+			t.Errorf("isAccessorSlot(%q) = false, want true", n)
+		}
+	}
+	for _, n := range []string{"x", "xget", "x\x00other", ""} {
+		if isAccessorSlot(n) {
+			t.Errorf("isAccessorSlot(%q) = true, want false", n)
+		}
+	}
+}
+
+func TestStageBindings(t *testing.T) {
+	get := func() string { return "v" }
+	set := func(string) {}
+	prepared, live, err := stageBindings([]bindItem{
+		{name: "acc", vals: []any{get, set}},
+		{name: "fn", vals: []any{func(a int) int { return a }}},
+	})
+	if err != nil {
+		t.Fatalf("stageBindings: %v", err)
+	}
+	if len(prepared) != 2 {
+		t.Fatalf("prepared = %d, want 2", len(prepared))
+	}
+	if len(prepared[0].entries) != 3 {
+		t.Fatalf("accessor entries = %d, want 3 (pair + get + set slots)", len(prepared[0].entries))
+	}
+	if len(live) != 2 {
+		t.Fatalf("live = %d, want 2 (accessor + fn)", len(live))
+	}
+	if _, _, err := stageBindings([]bindItem{{name: "", vals: []any{get}}}); err == nil {
+		t.Fatal("invalid binding name must error")
+	}
+}
+
+func TestCloneBinds(t *testing.T) {
+	if cloneBinds(nil) != nil {
+		t.Fatal("cloneBinds(nil) must be nil")
+	}
+	orig := map[string]any{"a": 1}
+	dup := cloneBinds(orig)
+	dup["b"] = 2
+	if _, ok := orig["b"]; ok {
+		t.Fatal("cloneBinds shared the map with the original")
+	}
+	if dup["a"] != 1 {
+		t.Fatalf("clone missing entry: %v", dup)
+	}
+}
+
+func TestIsNilErrorValue(t *testing.T) {
+	var nilPtr *zzTypedNilError
+	if !isNilErrorValue(reflect.Value{}) {
+		t.Fatal("invalid reflect.Value must be nil")
+	}
+	if !isNilErrorValue(reflect.ValueOf(nilPtr)) {
+		t.Fatal("typed nil pointer must be nil")
+	}
+	if isNilErrorValue(reflect.ValueOf(&zzTypedNilError{})) {
+		t.Fatal("non-nil pointer must not be nil")
+	}
+	var zero int
+	if !isNilErrorValue(reflect.ValueOf(zero)) {
+		t.Fatal("zero int must be nil")
+	}
+	if isNilErrorValue(reflect.ValueOf(1)) {
+		t.Fatal("non-zero int must not be nil")
+	}
+	var nilSlice []int
+	if !isNilErrorValue(reflect.ValueOf(nilSlice)) {
+		t.Fatal("nil slice must be nil")
+	}
+}
+
+func TestWorkQueueDoRejectsWhenFull(t *testing.T) {
+	var q workQueue
+	done := make(chan struct{})
+	if !q.do(func() { close(done) }) {
+		t.Fatal("do rejected the first task")
+	}
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("worker did not run the queued task")
+	}
+
+	full := &workQueue{tasks: make([]func(), maxQueuedCalls)}
+	if full.do(func() {}) {
+		t.Fatal("do accepted a task when the queue is at capacity")
+	}
+}
+
+func TestReportBindFailureNoPanic(t *testing.T) {
+	reportBindFailure(json.RawMessage(`[{"name":"x","error":"boom"}]`))
+	reportBindFailure(json.RawMessage(`not json`))
+	reportBindFailure(nil)
+}
+
+func TestAccessorKey(t *testing.T) {
+	fn := func(id string, params json.RawMessage) (any, error) { return nil, nil }
+	if got := accessorKey(nil, "x", true); got != "" {
+		t.Fatalf("nil getter key = %q, want empty", got)
+	}
+	if got := accessorKey(nil, "x", false); got != "" {
+		t.Fatalf("nil setter key = %q, want empty", got)
+	}
+	if got := accessorKey(fn, "x", true); got != accessorGetterKey("x") {
+		t.Fatalf("getter key = %q, want %q", got, accessorGetterKey("x"))
+	}
+	if got := accessorKey(fn, "x", false); got != accessorSetterKey("x") {
+		t.Fatalf("setter key = %q, want %q", got, accessorSetterKey("x"))
+	}
+}
+
+func TestNewAccessorBindingValidation(t *testing.T) {
+	// Getter must take no arguments.
+	if _, err := newAccessorBinding(func(int) {}, func(string) {}); err == nil {
+		t.Fatal("accessor getter with an argument must be rejected")
+	}
+	// Setter must take exactly one non-variadic argument.
+	if _, err := newAccessorBinding(nil, func() {}); err == nil {
+		t.Fatal("accessor setter with no argument must be rejected")
+	}
+	if _, err := newAccessorBinding(nil, func(...string) {}); err == nil {
+		t.Fatal("variadic accessor setter must be rejected")
+	}
+	// Both sides missing is rejected.
+	if _, err := newAccessorBinding(nil, nil); err == nil {
+		t.Fatal("accessor with no getter or setter must be rejected")
+	}
+	// A valid getter-only accessor is accepted.
+	b, err := newAccessorBinding(func() string { return "v" }, nil)
+	if err != nil {
+		t.Fatalf("valid getter-only accessor: %v", err)
+	}
+	if b.kind != bindingAccessor || b.fn == nil || b.set != nil {
+		t.Fatalf("getter-only accessor = %+v", b)
 	}
 }

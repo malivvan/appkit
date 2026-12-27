@@ -358,3 +358,9 @@ func TestConfigureGPUEnv(t *testing.T) {
 		t.Fatalf("existing __NV_DISABLE_EXPLICIT_SYNC was overwritten: %v", env)
 	}
 }
+
+func TestPlatformWebViewVersionEmptyOnUnix(t *testing.T) {
+	if got := platformWebViewVersion(); got != "" {
+		t.Fatalf("platformWebViewVersion() = %q, want empty on Unix (check skipped)", got)
+	}
+}

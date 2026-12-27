@@ -433,3 +433,91 @@ func TestScopeVarsIncludeAppDirs(t *testing.T) {
 		t.Skipf("home %q unavailable: %v", vars["HOME"], err)
 	}
 }
+
+func TestSecurityPolicyAndSessionTokenAccessors(t *testing.T) {
+	vs, err := resolveViewSecurity(testSetup(Security{Strict: true}), &View{}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := &webview{security: vs}
+	if got := w.securityPolicy(); got != vs {
+		t.Fatal("securityPolicy did not return the view's policy")
+	}
+	if got := w.sessionToken(); got != vs.session {
+		t.Fatalf("sessionToken = %q, want %q", got, vs.session)
+	}
+	empty := &webview{}
+	if empty.securityPolicy() != nil {
+		t.Fatal("nil securityPolicy should be nil")
+	}
+	if empty.sessionToken() != "" {
+		t.Fatal("nil sessionToken should be empty")
+	}
+}
+
+func TestAllowNavigationWrapper(t *testing.T) {
+	vs, err := resolveViewSecurity(testSetup(Security{
+		Strict:         true,
+		AllowedOrigins: []string{"https://docs.example.com"},
+	}), &View{Label: "main"}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldOpen := openExternalURL
+	openExternalURL = func(string) error { return nil }
+	t.Cleanup(func() { openExternalURL = oldOpen })
+
+	w := &webview{security: vs, contentOrigin: "app://", bindings: map[string]binding{}}
+	if !w.allowNavigation("app://app/index.html", true) {
+		t.Fatal("content URL must be allowed in place")
+	}
+	if !w.allowNavigation("about:blank", false) {
+		t.Fatal("about:blank must be allowed")
+	}
+	if w.allowNavigation("javascript:alert(1)", true) {
+		t.Fatal("javascript: navigation must be blocked")
+	}
+
+	vs2, err := resolveViewSecurity(testSetup(Security{
+		Strict:         true,
+		AllowedOrigins: []string{"https://docs.example.com"},
+	}), &View{Label: "main"}, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w2 := &webview{security: vs2, contentOrigin: "app://", bindings: map[string]binding{}}
+	if w2.allowNavigation("https://docs.example.com/guide", true) {
+		t.Fatal("allow-listed external origin must be cancelled in place")
+	}
+	if !vs2.bridgeOn.Load() {
+		t.Fatal("allow-listed external navigation must not revoke the bridge")
+	}
+	if !(&webview{}).allowNavigation("https://evil.example/", true) {
+		t.Fatal("non-strict view should allow navigation")
+	}
+}
+
+func TestCheckMinimumWebViewVersion(t *testing.T) {
+	if err := checkMinimumWebViewVersion(Security{}); err != nil {
+		t.Fatalf("empty MinWebViewVersion should pass: %v", err)
+	}
+	if err := checkMinimumWebViewVersion(Security{MinWebViewVersion: "not-a-version"}); err == nil {
+		t.Fatal("invalid MinWebViewVersion must error")
+	}
+	if err := checkMinimumWebViewVersion(Security{MinWebViewVersion: "0.0.1"}); err != nil {
+		t.Fatalf("floor 0.0.1 should pass: %v", err)
+	}
+}
+
+func TestAuthorizeBindNonStrict(t *testing.T) {
+	if err := (&webview{}).authorizeBind("anything"); err != nil {
+		t.Fatalf("non-strict authorizeBind = %v, want nil", err)
+	}
+	vs, err := resolveViewSecurity(testSetup(Security{Strict: true}), &View{}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (&webview{security: vs}).authorizeBind("anything"); err == nil {
+		t.Fatal("strict view without grants must reject bindings")
+	}
+}

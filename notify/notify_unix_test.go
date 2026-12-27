@@ -7,6 +7,8 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/godbus/dbus/v5"
@@ -67,5 +69,69 @@ func TestImageDataHintSignature(t *testing.T) {
 	v := dbus.MakeVariant(iconPayloadHint(img))
 	if got := v.Signature().String(); got != "(iiibiiay)" {
 		t.Fatalf("image-data hint signature = %q, want (iiibiiay)", got)
+	}
+}
+
+func TestUrgencyLabel(t *testing.T) {
+	cases := map[int]string{0: "low", 2: "critical", 1: "normal", 42: "normal"}
+	for level, want := range cases {
+		if got := urgencyLabel(level); got != want {
+			t.Errorf("urgencyLabel(%d) = %q, want %q", level, got, want)
+		}
+	}
+}
+
+func TestIconPathForCLI(t *testing.T) {
+	png := []byte{0x89, 'P', 'N', 'G'}
+	icon, cleanup, err := iconPathForCLI(Options{IconData: png})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if icon == "" {
+		t.Fatal("IconData produced an empty icon path")
+	}
+	if _, err := os.Stat(icon); err != nil {
+		t.Fatalf("temp icon missing: %v", err)
+	}
+	cleanup()
+	if _, err := os.Stat(icon); !os.IsNotExist(err) {
+		t.Fatalf("cleanup did not remove %s", icon)
+	}
+
+	if icon, cleanup, err := iconPathForCLI(Options{}); err != nil || icon != "" {
+		t.Fatalf("empty options: icon=%q err=%v", icon, err)
+	} else {
+		cleanup()
+	}
+
+	dir := t.TempDir()
+	existing := filepath.Join(dir, "icon.png")
+	if err := os.WriteFile(existing, png, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if icon, cleanup, err := iconPathForCLI(Options{Icon: existing}); err != nil || icon == "" {
+		t.Fatalf("existing icon: %q %v", icon, err)
+	} else {
+		cleanup()
+	}
+	if icon, cleanup, err := iconPathForCLI(Options{Icon: "no-such-icon.png"}); err != nil || icon != "no-such-icon.png" {
+		t.Fatalf("missing icon path fallback = %q %v", icon, err)
+	} else {
+		cleanup()
+	}
+}
+
+func TestIconPayloadHintTruncatesSubimage(t *testing.T) {
+	parent := image.NewRGBA(image.Rect(0, 0, 10, 10))
+	sub := parent.SubImage(image.Rect(0, 0, 5, 5)).(*image.RGBA)
+	hint := iconPayloadHint(sub)
+	if hint.Width != 5 || hint.Height != 5 {
+		t.Fatalf("hint size = %dx%d, want 5x5", hint.Width, hint.Height)
+	}
+	if int(hint.RowStride) != sub.Stride {
+		t.Fatalf("stride = %d, want %d", hint.RowStride, sub.Stride)
+	}
+	if len(hint.Data) != int(hint.RowStride)*int(hint.Height) {
+		t.Fatalf("data len = %d, want %d", len(hint.Data), int(hint.RowStride)*int(hint.Height))
 	}
 }

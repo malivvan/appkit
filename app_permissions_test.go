@@ -116,3 +116,48 @@ func TestPermissionRemoteControlAndKeepAlivePresets(t *testing.T) {
 		}
 	}
 }
+
+func TestPermissionCatalogSortedAndPresetsAccessor(t *testing.T) {
+	cat := AndroidPermissionCatalog()
+	if len(cat) == 0 {
+		t.Fatal("AndroidPermissionCatalog returned no permissions")
+	}
+	for i := 1; i < len(cat); i++ {
+		if cat[i-1].Key > cat[i].Key {
+			t.Fatalf("catalog not sorted: %q before %q", cat[i-1].Key, cat[i].Key)
+		}
+	}
+	for _, p := range cat {
+		if p.Key == "" || len(p.Entries) == 0 {
+			t.Errorf("catalog entry %+v missing key/entries", p)
+		}
+	}
+	presets := AndroidPermissionPresets()
+	if len(presets) == 0 {
+		t.Fatal("AndroidPermissionPresets returned none")
+	}
+	seen := map[string]bool{}
+	for _, p := range presets {
+		if p.Name == "" || len(p.Keys) == 0 {
+			t.Errorf("malformed preset %+v", p)
+		}
+		if seen[p.Name] {
+			t.Errorf("duplicate preset %q", p.Name)
+		}
+		seen[p.Name] = true
+		for _, k := range p.Keys {
+			if !AndroidPermissionKnown(k) {
+				t.Errorf("preset %q has unknown key %q", p.Name, k)
+			}
+		}
+	}
+	if !seen["keepalive"] || !seen["remote_control"] {
+		t.Fatalf("expected keepalive and remote_control presets, got %v", seen)
+	}
+
+	// Removing a key that is not present leaves the list unchanged.
+	keys := AndroidPermissionRemove([]string{"camera", "location"}, "sms")
+	if len(keys) != 2 || keys[0] != "camera" || keys[1] != "location" {
+		t.Fatalf("AndroidPermissionRemove with missing key = %v", keys)
+	}
+}

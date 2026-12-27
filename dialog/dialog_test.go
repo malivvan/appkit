@@ -57,3 +57,28 @@ func TestFilterExtensions(t *testing.T) {
 		})
 	}
 }
+
+func TestOnePathAndFirstOrEmpty(t *testing.T) {
+	if got := onePath(""); got != nil {
+		t.Fatalf("onePath(\"\") = %v, want nil", got)
+	}
+	if got := onePath("/tmp/x"); len(got) != 1 || got[0] != "/tmp/x" {
+		t.Fatalf("onePath(\"/tmp/x\") = %v", got)
+	}
+	if got := firstOrEmpty(nil); got != "" {
+		t.Fatalf("firstOrEmpty(nil) = %q, want empty", got)
+	}
+	if got := firstOrEmpty([]string{"a", "b"}); got != "a" {
+		t.Fatalf("firstOrEmpty = %q, want a", got)
+	}
+}
+
+func TestOpenRejectsUnknownType(t *testing.T) {
+	paths, err := Open(Options{Type: Type("bogus")})
+	if err == nil {
+		t.Fatal("unknown dialog type must return an error")
+	}
+	if paths != nil {
+		t.Fatalf("paths = %v, want nil", paths)
+	}
+}
