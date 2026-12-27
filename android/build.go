@@ -175,11 +175,13 @@ func generate(cfg *Config, rootDir string) (*Project, error) {
 	repl["{{PUSH_PLUGINS}}"] = ""
 	repl["{{PUSH_DEPENDENCIES}}"] = ""
 	repl["{{PUSH_ROOT_PLUGIN}}"] = ""
+	repl["{{FCM_BRIDGE}}"] = ""
 	if cfg.Push.FCM {
 		repl["{{PUSH_PLUGINS}}"] = "    id 'com.google.gms.google-services'"
 		repl["{{PUSH_DEPENDENCIES}}"] = "    implementation platform('com.google.firebase:firebase-bom:33.1.0')\n" +
 			"    implementation 'com.google.firebase:firebase-messaging'"
 		repl["{{PUSH_ROOT_PLUGIN}}"] = "    id 'com.google.gms.google-services' version '4.4.2' apply false"
+		repl["{{FCM_BRIDGE}}"] = fcmBridgeMethods
 	}
 
 	// Render every template file in memory first, then sync the scaffold once.
@@ -206,7 +208,7 @@ func generate(cfg *Config, rootDir string) (*Project, error) {
 			return nil
 		}
 		switch rel {
-		case "build.gradle", "app/build.gradle", "app/src/main/AndroidManifest.xml", "app/src/main/res/values/strings.xml":
+		case "build.gradle", "app/build.gradle", "app/src/main/AndroidManifest.xml", "app/src/main/res/values/strings.xml", "app/src/main/java/com/malivvan/appkit/AppkitBridge.java":
 			data = substitute(string(data), repl)
 		}
 		files[rel] = data

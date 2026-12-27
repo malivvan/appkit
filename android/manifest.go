@@ -111,6 +111,76 @@ const biometricPermissionRemoval = `    <!-- androidx.biometric contributes thes
     <uses-permission android:name="android.permission.USE_BIOMETRIC" tools:node="remove" />
     <uses-permission android:name="android.permission.USE_FINGERPRINT" tools:node="remove" />`
 
+// fcmBridgeMethods is injected into AppkitBridge.java only when push.fcm is
+// enabled, because it references the firebase-messaging classes that are absent
+// from non-FCM builds (referencing them unconditionally would break compilation).
+const fcmBridgeMethods = `    /** Subscribe to an FCM topic. Result arrives as the common:push topic event. */
+    public void fcmSubscribe(final String topic) {
+        mainHandler.post(() -> {
+            try {
+                com.google.firebase.messaging.FirebaseMessaging.getInstance()
+                        .subscribeToTopic(topic)
+                        .addOnCompleteListener(task -> {
+                            try {
+                                AppkitBridge.emitPushEvent(new JSONObject()
+                                        .put("type", "topic")
+                                        .put("op", "subscribe")
+                                        .put("topic", topic)
+                                        .put("ok", task.isSuccessful())
+                                        .toString());
+                            } catch (Exception ignored) {
+                            }
+                        });
+            } catch (Exception e) {
+                Log.e(TAG, "fcmSubscribe failed", e);
+            }
+        });
+    }
+
+    /** Unsubscribe from an FCM topic. */
+    public void fcmUnsubscribe(final String topic) {
+        mainHandler.post(() -> {
+            try {
+                com.google.firebase.messaging.FirebaseMessaging.getInstance()
+                        .unsubscribeFromTopic(topic)
+                        .addOnCompleteListener(task -> {
+                            try {
+                                AppkitBridge.emitPushEvent(new JSONObject()
+                                        .put("type", "topic")
+                                        .put("op", "unsubscribe")
+                                        .put("topic", topic)
+                                        .put("ok", task.isSuccessful())
+                                        .toString());
+                            } catch (Exception ignored) {
+                            }
+                        });
+            } catch (Exception e) {
+                Log.e(TAG, "fcmUnsubscribe failed", e);
+            }
+        });
+    }
+
+    /** Delete the current FCM registration token. */
+    public void fcmDeleteToken() {
+        mainHandler.post(() -> {
+            try {
+                com.google.firebase.messaging.FirebaseMessaging.getInstance()
+                        .deleteToken()
+                        .addOnCompleteListener(task -> {
+                            try {
+                                AppkitBridge.emitPushEvent(new JSONObject()
+                                        .put("type", "tokenDeleted")
+                                        .put("ok", task.isSuccessful())
+                                        .toString());
+                            } catch (Exception ignored) {
+                            }
+                        });
+            } catch (Exception e) {
+                Log.e(TAG, "fcmDeleteToken failed", e);
+            }
+        });
+    }`
+
 // manifestConditionals returns template placeholder replacements for the
 // optional manifest blocks. Everything defaults to empty so a minimal app
 // (appkit init + appkit build) declares no sensitive components.

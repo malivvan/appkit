@@ -2846,4 +2846,7 @@ public class AppkitBridge {
         } catch (Exception ignored) {
         }
     }
+
+    // MARK: - Firebase Cloud Messaging (injected when push.fcm is enabled) --------
+{{FCM_BRIDGE}}
 }

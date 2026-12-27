@@ -644,6 +644,24 @@ func androidScreenCallJSON(detailsJSON string) string {
 	return h(detailsJSON)
 }
 
+// --- Firebase Cloud Messaging ------------------------------------------------
+
+// FCMSubscribe subscribes to a Firebase Cloud Messaging topic (requires the
+// push.fcm config section).
+func (androidManager) FCMSubscribe(topic string) {
+	androidBridgeVoidString("fcmSubscribe", topic)
+}
+
+// FCMUnsubscribe unsubscribes from a Firebase Cloud Messaging topic.
+func (androidManager) FCMUnsubscribe(topic string) {
+	androidBridgeVoidString("fcmUnsubscribe", topic)
+}
+
+// FCMDeleteToken deletes the current FCM registration token.
+func (androidManager) FCMDeleteToken() {
+	androidBridgeVoid("fcmDeleteToken")
+}
+
 // This file maps the Android OS lifecycle and system signals (battery, network,
 // theme, screen lock, low memory) to typed appkit application events. The
 // Android system-event receivers in MainActivity deliver them through the JNI
