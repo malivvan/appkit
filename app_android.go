@@ -802,7 +802,7 @@ func platformWebViewVersion() string {
 	return v
 }
 
-// --- Accessibility / MCP gateway surface ------------------------------------
+// --- Accessibility / native tool catalog ------------------------------------
 
 // AccessibilityConnected reports whether the accessibility service is enabled
 // and connected. Requires the accessibility permission key.
@@ -838,7 +838,8 @@ func (androidManager) AccessibilityScreenshot() {
 }
 
 // NativeTool describes one Android.* capability in a form an MCP gateway can
-// expose directly (name, description, JSON Schema for the input object).
+// expose directly (name, description, JSON Schema for the input object). The
+// gateway itself lives outside appkit; Android.Tools exposes this catalog.
 type NativeTool struct {
 	Name        string         `json:"name"`
 	Description string         `json:"description"`
