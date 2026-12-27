@@ -88,7 +88,7 @@ func usage() {
 		{"init", "write appkit.yml (optionally scaffold main.go + frontend/)"},
 		{"perm", "manage permissions: list | add | remove | preset"},
 		{"build", "build a debug or release APK"},
-		{"pack", "build release packages (Android APK; deb/rpm/apk/ipk/arch via nfpm)"},
+		{"pack", "build release packages: Android APK, deb/rpm/apk/ipk/arch, Windows MSI, macOS universal"},
 		{"run", "build, install and launch on a connected device"},
 		{"dev", "fast loop: build → install → launch → logs → watch"},
 		{"device", "list connected Android devices"},
