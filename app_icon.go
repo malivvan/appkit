@@ -20,6 +20,19 @@ var embeddedIcon []byte
 // being handed to the tray.
 const trayIconSize = 32
 
+// EmbeddedIcon returns the built-in PNG app icon (app.png), the same fallback
+// used when App.Icon is empty. Packaging tools use it when no icon is
+// configured.
+func EmbeddedIcon() []byte {
+	return embeddedIcon
+}
+
+// ScaleIconPNG returns pngData resized to size×size as PNG bytes, or nil if
+// pngData cannot be decoded or the resized image cannot be encoded.
+func ScaleIconPNG(pngData []byte, size int) []byte {
+	return scaleIconPNG(pngData, size)
+}
+
 func scaleIconPNG(pngData []byte, size int) []byte {
 	if size <= 0 {
 		return nil

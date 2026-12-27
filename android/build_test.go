@@ -1,7 +1,11 @@
 package android
 
 import (
+	"bytes"
 	"encoding/json"
+	"image"
+	"image/color"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -237,5 +241,55 @@ func TestOverlayKeyRespectsGoDir(t *testing.T) {
 	want := filepath.Join(root, "example", "main_android.gen.go")
 	if _, ok := ov.Replace[want]; !ok {
 		t.Errorf("overlay keys = %v, want key %q", ov.Replace, want)
+	}
+}
+
+func TestGenerateAppliesConfiguredIcon(t *testing.T) {
+	root := t.TempDir()
+	img := image.NewNRGBA(image.Rect(0, 0, 128, 128))
+	for y := 0; y < 128; y++ {
+		for x := 0; x < 128; x++ {
+			img.SetNRGBA(x, y, color.NRGBA{R: 10, G: 20, B: 30, A: 255})
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "icon.png"), buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := Default()
+	cfg.Package.Icon = "icon.png"
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	proj, err := generate(cfg, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		dir  string
+		size int
+	}{
+		{"mipmap-mdpi", 48}, {"mipmap-hdpi", 72}, {"mipmap-xhdpi", 96},
+		{"mipmap-xxhdpi", 144}, {"mipmap-xxxhdpi", 192},
+	} {
+		for _, name := range []string{"ic_launcher.png", "ic_launcher_round.png"} {
+			p := filepath.Join(proj.Dir, "app", "src", "main", "res", tc.dir, name)
+			f, err := os.Open(p)
+			if err != nil {
+				t.Fatalf("missing %s: %v", p, err)
+			}
+			ic, err := png.DecodeConfig(f)
+			_ = f.Close()
+			if err != nil {
+				t.Fatalf("decode %s: %v", p, err)
+			}
+			if ic.Width != tc.size || ic.Height != tc.size {
+				t.Errorf("%s size = %dx%d, want %d", p, ic.Width, ic.Height, tc.size)
+			}
+		}
 	}
 }

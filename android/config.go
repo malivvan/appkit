@@ -27,6 +27,23 @@ type BuildConfig struct {
 	OutputDir string
 }
 
+// PackageConfig controls desktop package generation (deb, rpm, apk, ipk,
+// archlinux) via nFPM. The package: section in appkit.yml is optional.
+type PackageConfig struct {
+	Name          string   // package name (default: KebabName)
+	Maintainer    string   // maintainer, e.g. "Name <email>"
+	Description   string   // one-line description (default: app Name)
+	Homepage      string   // project URL
+	License       string   // SPDX license identifier
+	Binary        string   // installed binary name (default: package name)
+	Backend       string   // "gtk3" or "gtk4" (default "gtk4")
+	Formats       []string // default formats for `pack` when --format is omitted
+	Architectures []string // default GOARCH list for `pack`
+	Depends       []string // extra runtime dependencies appended to the built-in set
+	Icon          string   // path to a PNG app icon (default: appkit's built-in icon)
+	Desktop       bool     // generate .desktop/shortcuts/.app bundle (default true)
+}
+
 // Config is the full appkit.yml model.
 type Config struct {
 	AppID       string
@@ -40,7 +57,10 @@ type Config struct {
 	Permissions []string
 	Go          GoConfig
 	Build       BuildConfig
+	Package     PackageConfig
 	Keystore    string // optional path to a release keystore (env overrides)
+
+	hasPackage bool // whether the package: section was present in the file
 }
 
 // Default returns the defaults tailored for this machine and the Galaxy A16.
@@ -57,6 +77,7 @@ func Default() *Config {
 		Permissions: []string{},
 		Go:          GoConfig{Tags: []string{"android"}, Dir: "."},
 		Build:       BuildConfig{OutputDir: "bin"},
+		Package:     PackageConfig{Backend: "gtk4", Desktop: true},
 	}
 }
 
@@ -133,11 +154,53 @@ func Parse(data []byte) (*Config, error) {
 			c.Keystore = asString(v)
 		}
 	}
+	if p := asMap(tree["package"]); p != nil {
+		c.hasPackage = true
+		if v, ok := p["name"]; ok {
+			c.Package.Name = asString(v)
+		}
+		if v, ok := p["maintainer"]; ok {
+			c.Package.Maintainer = asString(v)
+		}
+		if v, ok := p["description"]; ok {
+			c.Package.Description = asString(v)
+		}
+		if v, ok := p["homepage"]; ok {
+			c.Package.Homepage = asString(v)
+		}
+		if v, ok := p["license"]; ok {
+			c.Package.License = asString(v)
+		}
+		if v, ok := p["binary"]; ok {
+			c.Package.Binary = asString(v)
+		}
+		if v, ok := p["backend"]; ok {
+			c.Package.Backend = asString(v)
+		}
+		if v, ok := p["formats"]; ok {
+			c.Package.Formats = asStringSlice(v)
+		}
+		if v, ok := p["architectures"]; ok {
+			c.Package.Architectures = asStringSlice(v)
+		}
+		if v, ok := p["depends"]; ok {
+			c.Package.Depends = asStringSlice(v)
+		}
+		if v, ok := p["icon"]; ok {
+			c.Package.Icon = asString(v)
+		}
+		if v, ok := p["desktop"]; ok {
+			c.Package.Desktop = asBool(v)
+		}
+	}
 	if c.Go.Dir == "" {
 		c.Go.Dir = "."
 	}
 	if c.Build.OutputDir == "" {
 		c.Build.OutputDir = "bin"
+	}
+	if c.Package.Backend == "" {
+		c.Package.Backend = "gtk4"
 	}
 	return c, nil
 }
@@ -182,7 +245,54 @@ func (c *Config) Validate() error {
 	if _, err := appkit.AndroidPermissionNormalize(c.Permissions); err != nil {
 		return err
 	}
+	switch c.Package.Backend {
+	case "", "gtk3", "gtk4":
+	default:
+		return fmt.Errorf("invalid package backend %q (want gtk3 or gtk4)", c.Package.Backend)
+	}
+	for _, f := range c.Package.Formats {
+		if _, ok := CanonicalPackageFormat(f); !ok {
+			return fmt.Errorf("unknown package format %q (valid: deb, rpm, apk, ipk, arch, msi, darwin)", f)
+		}
+	}
+	for _, a := range c.Package.Architectures {
+		if !validPackageArches[a] {
+			return fmt.Errorf("unknown package architecture %q (valid: amd64, arm64, 386, riscv64, ppc64le, s390x, loong64)", a)
+		}
+	}
 	return nil
+}
+
+// CanonicalPackageFormat maps a package format token or alias to its canonical
+// name: deb, rpm, apk, ipk, arch, msi, or darwin.
+func CanonicalPackageFormat(tok string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(tok)) {
+	case "deb":
+		return "deb", true
+	case "rpm":
+		return "rpm", true
+	case "apk":
+		return "apk", true
+	case "ipk":
+		return "ipk", true
+	case "arch", "archlinux", "pacman":
+		return "arch", true
+	case "msi", "windows":
+		return "msi", true
+	case "darwin", "macos", "osx":
+		return "darwin", true
+	}
+	return "", false
+}
+
+var validPackageArches = map[string]bool{
+	"amd64":   true,
+	"arm64":   true,
+	"386":     true,
+	"riscv64": true,
+	"ppc64le": true,
+	"s390x":   true,
+	"loong64": true,
 }
 
 // Marshal renders the config as canonical appkit.yml text (with comments).
@@ -209,6 +319,46 @@ func (c *Config) Marshal() string {
 	b.WriteString("\n")
 	b.WriteString("build:\n")
 	fmt.Fprintf(&b, "  output_dir: %s\n", quoteIfNeeded(c.Build.OutputDir))
+	if c.emitPackage() {
+		b.WriteString("\n")
+		b.WriteString("package:\n")
+		if c.Package.Name != "" {
+			fmt.Fprintf(&b, "  name: %s\n", quoteIfNeeded(c.Package.Name))
+		}
+		if c.Package.Maintainer != "" {
+			fmt.Fprintf(&b, "  maintainer: %s\n", quoteIfNeeded(c.Package.Maintainer))
+		}
+		if c.Package.Description != "" {
+			fmt.Fprintf(&b, "  description: %s\n", quoteIfNeeded(c.Package.Description))
+		}
+		if c.Package.Homepage != "" {
+			fmt.Fprintf(&b, "  homepage: %s\n", quoteIfNeeded(c.Package.Homepage))
+		}
+		if c.Package.License != "" {
+			fmt.Fprintf(&b, "  license: %s\n", quoteIfNeeded(c.Package.License))
+		}
+		if c.Package.Binary != "" {
+			fmt.Fprintf(&b, "  binary: %s\n", quoteIfNeeded(c.Package.Binary))
+		}
+		backend := c.Package.Backend
+		if backend == "" {
+			backend = "gtk4"
+		}
+		fmt.Fprintf(&b, "  backend: %s\n", backend)
+		if len(c.Package.Formats) > 0 {
+			fmt.Fprintf(&b, "  formats: %s\n", inlineList(c.Package.Formats))
+		}
+		if len(c.Package.Architectures) > 0 {
+			fmt.Fprintf(&b, "  architectures: %s\n", inlineList(c.Package.Architectures))
+		}
+		if len(c.Package.Depends) > 0 {
+			fmt.Fprintf(&b, "  depends: %s\n", inlineList(c.Package.Depends))
+		}
+		if c.Package.Icon != "" {
+			fmt.Fprintf(&b, "  icon: %s\n", quoteIfNeeded(c.Package.Icon))
+		}
+		fmt.Fprintf(&b, "  desktop: %t\n", c.Package.Desktop)
+	}
 	if c.Keystore != "" {
 		b.WriteString("\n")
 		b.WriteString("keystore:\n")
@@ -240,6 +390,19 @@ func inlineList(items []string) string {
 		return "[]"
 	}
 	return "[" + strings.Join(items, ", ") + "]"
+}
+
+// emitPackage reports whether Marshal should write a package: section.
+func (c *Config) emitPackage() bool {
+	if c.hasPackage {
+		return true
+	}
+	p := c.Package
+	return p.Name != "" || p.Maintainer != "" || p.Description != "" ||
+		p.Homepage != "" || p.License != "" || p.Binary != "" ||
+		(p.Backend != "" && p.Backend != "gtk4") ||
+		len(p.Formats) > 0 || len(p.Architectures) > 0 || len(p.Depends) > 0 ||
+		p.Icon != "" || !p.Desktop
 }
 
 // EnablePermission adds a permission key if absent.
@@ -534,4 +697,17 @@ func asMap(v any) map[string]any {
 		return m
 	}
 	return nil
+}
+
+func asBool(v any) bool {
+	switch t := v.(type) {
+	case bool:
+		return t
+	case string:
+		switch strings.ToLower(strings.TrimSpace(t)) {
+		case "true", "yes", "1":
+			return true
+		}
+	}
+	return false
 }

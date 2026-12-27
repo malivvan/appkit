@@ -112,6 +112,9 @@ func generate(cfg *Config, rootDir string) (*Project, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := applyAndroidIcon(cfg, rootDir, projDir); err != nil {
+		return nil, err
+	}
 
 	// The overlay injects appkit.RegisterAndroidMain(main) into the user's
 	// main package without touching their repo.
