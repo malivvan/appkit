@@ -41,8 +41,9 @@ func (w *webview) checkScope(name string, params json.RawMessage) error {
 	if w.security == nil || !w.security.strict {
 		return nil
 	}
+	base := bindingBaseName(name)
 	scopeMu.RLock()
-	spec, ok := scopeRegistry[name]
+	spec, ok := scopeRegistry[base]
 	scopeMu.RUnlock()
 	if !ok || (len(spec.pathArgs) == 0 && len(spec.urlArgs) == 0) {
 		return nil
@@ -51,7 +52,7 @@ func (w *webview) checkScope(name string, params json.RawMessage) error {
 	if err := json.Unmarshal(params, &args); err != nil {
 		return fmt.Errorf("appkit: scope check for %q: %w", name, err)
 	}
-	grants := w.security.grantsFor(name)
+	grants := w.security.grantsFor(base)
 	if len(grants) == 0 {
 		return fmt.Errorf("appkit: scope denied for %q: no matching permission grant", name)
 	}
@@ -74,6 +75,15 @@ func (w *webview) checkScope(name string, params json.RawMessage) error {
 		}
 	}
 	return nil
+}
+
+// bindingBaseName strips the internal accessor slot suffix (\x00get/\x00set)
+// so scope and capability lookups use the page-facing binding name.
+func bindingBaseName(name string) string {
+	if i := strings.IndexByte(name, 0); i >= 0 {
+		return name[:i]
+	}
+	return name
 }
 
 func scopeArgString(args []json.RawMessage, idx int) (string, error) {

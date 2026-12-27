@@ -153,6 +153,34 @@ func TestCheckScope(t *testing.T) {
 	}
 }
 
+func TestCheckScopeAccessorSlot(t *testing.T) {
+	resetScopeRegistryForTest()
+	defer resetScopeRegistryForTest()
+
+	RegisterScope("demo.write", []int{0}, nil)
+	vs := &viewSecurity{
+		strict: true,
+		grants: map[string][]PermissionGrant{
+			"demo.write": {{
+				Identifier: "demo.write",
+				Allow:      []ScopeGlob{"$TMP/**"},
+			}},
+		},
+	}
+	w := &webview{security: vs}
+	outside, _ := json.Marshal([]string{filepath.Join(filepath.Dir(os.TempDir()), "outside.txt")})
+	if err := w.checkScope("demo.write\x00set", outside); err == nil {
+		t.Fatal("accessor setter slot bypassed scope validation")
+	}
+	inside, _ := json.Marshal([]string{filepath.Join(os.TempDir(), "ok.txt")})
+	if err := w.checkScope("demo.write\x00set", inside); err != nil {
+		t.Fatalf("accessor setter slot rejected allowed path: %v", err)
+	}
+	if got := bindingBaseName("demo.write\x00set"); got != "demo.write" {
+		t.Fatalf("bindingBaseName = %q", got)
+	}
+}
+
 func TestValidateScopeGlob(t *testing.T) {
 	valid := []ScopeGlob{"$APPCONFIG/**", "/tmp/*/x", "https://*.example.com/v1/**", "https://example.com"}
 	for _, g := range valid {
