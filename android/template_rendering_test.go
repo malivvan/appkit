@@ -96,3 +96,13 @@ func TestMainActivityDisablesDarkening(t *testing.T) {
 		}
 	}
 }
+
+// TestMainActivityTransparentWebViewBackground guards desktop rendering parity:
+// the desktop backends give the web view a transparent surface when frameless,
+// while Android's WebView paints an opaque white base background by default.
+func TestMainActivityTransparentWebViewBackground(t *testing.T) {
+	src := readMainActivityTemplate(t)
+	if !strings.Contains(src, "webView.setBackgroundColor(android.graphics.Color.TRANSPARENT)") {
+		t.Fatal("MainActivity must give the WebView a transparent background to match desktop surface rendering")
+	}
+}

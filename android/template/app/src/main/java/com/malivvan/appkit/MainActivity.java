@@ -129,6 +129,10 @@ public class MainActivity extends AppCompatActivity {
     @SuppressWarnings("deprecation")
     private void setupWebView() {
         webView = findViewById(R.id.webview);
+        // Match the desktop frameless backends: the WebView paints an opaque
+        // white base background by default, while desktop makes the web view
+        // surface transparent so translucent page areas show the background.
+        webView.setBackgroundColor(android.graphics.Color.TRANSPARENT);
         bridge.setWebView(webView);
 
         // Inject the runtime core (window._appkit etc.) before page
