@@ -4,8 +4,8 @@
 WebView2, WebKitGTK, and the Android system WebView) behind one Go API, and layers
 the platform services on top: windows, drag regions, native dialogs,
 notifications, clipboard, tray, single-instance, URL/file opening, and
-autostart - plus an Android backend with native device features and a build
-tool that produces APKs.
+autostart - plus an Android backend with native device features and a
+build/packaging tool that produces APKs and desktop release packages.
 
 Platform libraries are loaded at runtime with [purego](https://github.com/malivvan/purego),
 so any target cross-compiles from any host - no MinGW, no sysroots, `go install` just works.
@@ -16,7 +16,7 @@ to be declarative and goroutine-safe. No engine is bundled, so binaries stay sma
 ## Installation
 ```sh
 # go 1.27.1+
-go get github.com/malivvan/webkitgtk@latest
+go get github.com/malivvan/appkit@latest
 ```
 
 ## Supported Platforms
@@ -368,8 +368,8 @@ xvfb-run -a go test ./... # Linux GUI tests under Xvfb
 ```
 
 Standalone subpackage demos: `tray/demo`, `notify/demo`, `dialog/demo`.
-`make all` runs build, vet, tests, the import check, the cross-build matrix, and
-the JS-parsing check.
+`make all` runs build, vet, tests, the import check, the cross-build matrix,
+the Android tooling build, the `cmd` tool module checks, and the JS-parsing check.
 
 ## Troubleshooting
 
