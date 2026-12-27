@@ -202,8 +202,6 @@ func renderInfoPlist(displayName, description, binary, bundleID, ver, iconName s
 		esc := xmlEscape(v)
 		fmt.Fprintf(&b, "\t<key>%s</key>\n\t<string>%s</string>\n", k, esc)
 	}
-	// CFBundleGetInfoString is intentionally omitted; CFBundleDisplayName and
-	// CFBundleName cover Finder.
 	add("CFBundleName", displayName)
 	add("CFBundleDisplayName", displayName)
 	add("CFBundleIdentifier", bundleID)

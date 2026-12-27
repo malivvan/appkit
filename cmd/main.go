@@ -1,7 +1,8 @@
 //go:build !android
 
 // Command appkit configures and builds WebView apps for Android and packages
-// desktop (Linux) releases for deb/rpm/apk/ipk/Arch. It reads a
+// desktop releases for Linux (deb/rpm/apk/ipk/arch), Windows (MSI) and macOS
+// (universal Mach-O). It reads a
 // appkit.yml at the repository root, manages Android permissions, builds
 // APKs for the Galaxy A16 (and other arm64 devices), and diagnoses/fixes the
 // Android toolchain on CachyOS, Arch, Ubuntu and Debian.
@@ -78,7 +79,7 @@ func main() {
 }
 
 func usage() {
-	Banner(version + " — ship Android WebView apps")
+	Banner(version + " — build & package WebView apps")
 	fmt.Println()
 	fmt.Println(Bold("Usage"))
 	fmt.Println("  appkit <command> [flags]")
@@ -235,7 +236,7 @@ func main() {
 		log.Fatal(err)
 	}
 	app := &appkit.App{Name: %q, FS: sub, Exit: true}
-	view := &appkit.View{URL: "https://appkit.localhost/index.html"}
+	view := &appkit.View{URL: "app://app/index.html"}
 	if err := app.Show(view); err != nil {
 		log.Fatal(err)
 	}
