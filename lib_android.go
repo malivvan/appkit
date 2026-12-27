@@ -938,3 +938,22 @@ func Java_com_malivvan_appkit_AppkitServiceEvents_nativeServiceEvent(env *C.JNIE
 	}
 	emitAppEvent(AppEventType(name), jsonStr)
 }
+
+//export Java_com_malivvan_appkit_AppkitVpnService_nativeVpnEstablished
+func Java_com_malivvan_appkit_AppkitVpnService_nativeVpnEstablished(env *C.JNIEnv, obj C.jobject, jfd C.jint) {
+	storeAndroidVPNFd(int(jfd))
+}
+
+//export Java_com_malivvan_appkit_AppkitCallScreeningService_nativeScreenCall
+func Java_com_malivvan_appkit_AppkitCallScreeningService_nativeScreenCall(env *C.JNIEnv, obj C.jobject, jjson C.jstring) C.jstring {
+	cJSON := C.jstringToC(env, jjson)
+	details := ""
+	if cJSON != nil {
+		details = C.GoString(cJSON)
+		C.releaseJString(env, jjson, cJSON)
+	}
+	resp := androidScreenCallJSON(details)
+	cResp := C.CString(resp)
+	defer C.free(unsafe.Pointer(cResp))
+	return C.createJString(env, cResp)
+}

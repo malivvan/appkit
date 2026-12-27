@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"sync"
 	"sync/atomic"
 )
@@ -560,6 +561,87 @@ func (androidManager) StartLocationUpdates(jsonPayload string) {
 // StopLocationUpdates stops continuous background location updates.
 func (androidManager) StopLocationUpdates() {
 	androidBridgeVoid("stopLocationUpdates")
+}
+
+// --- VPN ---------------------------------------------------------------------
+
+var (
+	androidVPNMu sync.Mutex
+	androidVPNFd = -1
+)
+
+func storeAndroidVPNFd(fd int) {
+	androidVPNMu.Lock()
+	androidVPNFd = fd
+	androidVPNMu.Unlock()
+}
+
+// StartVPN prepares/launches the appkit VPN tunnel. configJSON:
+// {"name":"...","addresses":["10.0.0.2/24"],"routes":["0.0.0.0/0"],
+//
+//	"dns":["1.1.1.1"],"mtu":1280,"blocking":true,
+//	"allowedPackages":["com.example"],"disallowedPackages":[]}
+func (androidManager) StartVPN(configJSON string) {
+	androidBridgeVoidString("startVpn", configJSON)
+}
+
+// StopVPN tears down the VPN tunnel.
+func (androidManager) StopVPN() { androidBridgeVoid("stopVpn") }
+
+// VPNState returns the current tunnel state JSON ({"connected":bool,...}).
+func (androidManager) VPNState() string {
+	s, _ := androidBridgeString("getVpnState")
+	return s
+}
+
+// VPNFile returns the established TUN file descriptor as an *os.File, valid
+// while the VPN is connected. Callers read/write raw IP packets on it.
+// Returns os.ErrInvalid when the tunnel is not connected.
+func (androidManager) VPNFile() (*os.File, error) {
+	androidVPNMu.Lock()
+	fd := androidVPNFd
+	androidVPNMu.Unlock()
+	if fd < 0 {
+		return nil, os.ErrInvalid
+	}
+	return os.NewFile(uintptr(fd), "appkit-vpn-tun"), nil
+}
+
+// --- Call screening ----------------------------------------------------------
+
+var (
+	androidScreenMu      sync.RWMutex
+	androidScreenHandler func(detailsJSON string) string
+)
+
+// SetCallScreeningHandler registers the synchronous screening decision handler.
+// It receives the incoming call details JSON and must return a decision JSON:
+// {"action":"allow|reject|silence|block"}. It runs on a binder thread and must
+// return quickly.
+func (androidManager) SetCallScreeningHandler(h func(detailsJSON string) string) {
+	androidScreenMu.Lock()
+	androidScreenHandler = h
+	androidScreenMu.Unlock()
+}
+
+// HasCallScreeningRole reports whether the app holds ROLE_CALL_SCREENING.
+func (androidManager) HasCallScreeningRole() bool {
+	return androidBridgeBool("hasCallScreeningRole")
+}
+
+// RequestCallScreeningRole opens the system role request for call screening.
+func (androidManager) RequestCallScreeningRole() {
+	androidBridgeVoid("requestCallScreeningRole")
+}
+
+func androidScreenCallJSON(detailsJSON string) string {
+	androidScreenMu.RLock()
+	h := androidScreenHandler
+	androidScreenMu.RUnlock()
+	if h == nil {
+		return `{"action":"allow"}`
+	}
+	return h(detailsJSON)
 }
 
 // This file maps the Android OS lifecycle and system signals (battery, network,

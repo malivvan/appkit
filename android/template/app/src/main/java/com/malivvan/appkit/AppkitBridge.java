@@ -11,6 +11,7 @@ import android.app.usage.UsageEvents;
 import android.app.usage.UsageStats;
 import android.app.usage.UsageStatsManager;
 import android.app.admin.DevicePolicyManager;
+import android.app.role.RoleManager;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.ComponentName;
@@ -36,6 +37,7 @@ import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.Uri;
+import android.net.VpnService;
 import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -218,6 +220,7 @@ public class AppkitBridge {
     public void onResume() {
         if (initialized) nativeOnResume();
         emitExactAlarmState();
+        emitCallScreeningRole();
     }
 
     public void onPause() {
@@ -1020,6 +1023,9 @@ public class AppkitBridge {
                 String imp = opts.optString("importance", "default");
                 if ("low".equals(imp)) importance = NotificationManager.IMPORTANCE_LOW;
                 else if ("high".equals(imp)) importance = NotificationManager.IMPORTANCE_HIGH;
+                if ("high".equals(opts.optString("priority", ""))) {
+                    importance = NotificationManager.IMPORTANCE_HIGH;
+                }
                 NotificationManager nm =
                         (NotificationManager) activity.getSystemService(Context.NOTIFICATION_SERVICE);
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -1063,6 +1069,29 @@ public class AppkitBridge {
                 if (launch != null) {
                     b.setContentIntent(PendingIntent.getActivity(
                             activity, id, launch, pendingFlags(false)));
+                }
+                String category = opts.optString("category", "");
+                if (!category.isEmpty()) {
+                    b.setCategory(category);
+                }
+                if (opts.optBoolean("fullScreenIntent", false)) {
+                    Intent fsLaunch = launch != null
+                            ? new Intent(launch)
+                            : new Intent(activity, MainActivity.class);
+                    fsLaunch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                            | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                    PendingIntent fsPi = PendingIntent.getActivity(
+                            activity, id * 17 + 1, fsLaunch, pendingFlags(false));
+                    boolean canUse = true;
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                        canUse = nm != null && nm.canUseFullScreenIntent();
+                    }
+                    if (canUse) {
+                        b.setFullScreenIntent(fsPi, true);
+                        if (category.isEmpty()) {
+                            b.setCategory(NotificationCompat.CATEGORY_CALL);
+                        }
+                    }
                 }
                 JSONArray actions = opts.optJSONArray("actions");
                 if (actions != null) {
@@ -2727,5 +2756,94 @@ public class AppkitBridge {
                 Log.e(TAG, "stopLocationUpdates failed", e);
             }
         });
+    }
+
+    // MARK: - VPN ------------------------------------------------------------------
+
+    /** Start the VPN tunnel (handles the consent prompt when required). */
+    public void startVpn(final String json) {
+        mainHandler.post(() -> {
+            try {
+                if (AppkitVpnService.isRunning()) {
+                    emitEvent("android:vpnState", AppkitVpnService.getState());
+                    return;
+                }
+                Intent prepare = VpnService.prepare(activity);
+                if (prepare != null) {
+                    AppkitVpnService.pendingConfig = json;
+                    activity.startActivityForResult(prepare, MainActivity.VPN_REQUEST);
+                    return;
+                }
+                AppkitVpnService.start(activity, json);
+            } catch (Exception e) {
+                Log.e(TAG, "startVpn failed", e);
+                emitEvent("android:vpnState", "{\"connected\":false,\"error\":\"start failed\"}");
+            }
+        });
+    }
+
+    /** Result of the system VPN consent prompt. */
+    public void vpnPrepareResult(final boolean ok) {
+        if (ok) {
+            AppkitVpnService.start(activity, AppkitVpnService.pendingConfig);
+        } else {
+            emitEvent("android:vpnState", "{\"connected\":false,\"error\":\"consent denied\"}");
+        }
+    }
+
+    /** Stop the VPN tunnel. */
+    public void stopVpn() {
+        mainHandler.post(() -> {
+            try {
+                AppkitVpnService.stop(activity);
+            } catch (Exception e) {
+                Log.e(TAG, "stopVpn failed", e);
+            }
+        });
+    }
+
+    /** Current VPN state JSON. */
+    public String getVpnState() {
+        return AppkitVpnService.getState();
+    }
+
+    // MARK: - Call screening -------------------------------------------------------
+
+    /** True when the app holds the ROLE_CALL_SCREENING role. */
+    public boolean hasCallScreeningRole() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                RoleManager rm = (RoleManager) activity.getSystemService(Context.ROLE_SERVICE);
+                return rm != null && rm.isRoleHeld(RoleManager.ROLE_CALL_SCREENING);
+            }
+            return false;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** Open the system request to become the call-screening app. */
+    public void requestCallScreeningRole() {
+        mainHandler.post(() -> {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    RoleManager rm = (RoleManager) activity.getSystemService(Context.ROLE_SERVICE);
+                    if (rm != null && rm.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING)) {
+                        Intent intent = rm.createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING);
+                        activity.startActivityForResult(intent, 7006);
+                    }
+                }
+            } catch (Exception e) {
+                Log.e(TAG, "requestCallScreeningRole failed", e);
+            }
+        });
+    }
+
+    private void emitCallScreeningRole() {
+        try {
+            emitEvent("common:callScreeningRole",
+                    "{\"granted\":" + (hasCallScreeningRole() ? "true" : "false") + "}");
+        } catch (Exception ignored) {
+        }
     }
 }
