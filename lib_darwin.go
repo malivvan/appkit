@@ -187,6 +187,8 @@ type webview struct {
 	replies        replyQueue
 	replyOnce      sync.Once
 	replyWake      chan struct{}
+	replyDone      chan struct{}
+	replyStopOnce  sync.Once
 
 	eventsGlobal string
 
@@ -1290,6 +1292,7 @@ func (w *webview) Unbind(name string) error {
 }
 
 func (w *webview) Destroy() {
+	w.stopReplies()
 	w.dropLoopback()
 	performOnMain(func() { w.destroyWebViewOnUI() })
 }

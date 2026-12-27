@@ -41,7 +41,9 @@ Implementation notes and deliberate deviations:
   without the old `g_memdup` copy. Android's `AppkitPathHandler` reuses an
   immutable static header map and only copies it when CSP is present. The demo
   polling audit found no Go-state polling (only explicit test timeouts), so
-  only the docs guidance changed.
+  only the docs guidance changed. Review pass: the per-view reply loop stops
+  on `Destroy` (`stopReplies`), and the Linux scheme handler releases the
+  pinned buffer when stream creation fails.
 - **Phase 3 — startup.** `App.begin` only creates the runtime scope;
   `appRuntime.ensureEngine` runs `ensureInit` from `start` (first `Show`/`Wait`)
   and from `Backend()`, so `Copy`/`Paste`/`Notify`/`Open`/`Reveal` no longer

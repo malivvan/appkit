@@ -67,6 +67,8 @@ type webview struct {
 	replies        replyQueue
 	replyOnce      sync.Once
 	replyWake      chan struct{}
+	replyDone      chan struct{}
+	replyStopOnce  sync.Once
 	eventsGlobal   string
 	onReady        func()
 	onReadyFired   bool
@@ -97,4 +99,4 @@ func (w *webview) Unminimize()                {}
 func (w *webview) Unmaximize()                {}
 func (w *webview) Maximized() bool            { return false }
 func (w *webview) Terminate()                 {}
-func (w *webview) Destroy()                   {}
+func (w *webview) Destroy()                   { w.stopReplies() }

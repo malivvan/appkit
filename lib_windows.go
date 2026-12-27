@@ -1780,6 +1780,8 @@ type webview struct {
 	replies            replyQueue
 	replyOnce          sync.Once
 	replyWake          chan struct{}
+	replyDone          chan struct{}
+	replyStopOnce      sync.Once
 
 	eventsGlobal string
 
@@ -2066,6 +2068,7 @@ func (w *webview) applyWindowSize(width, height int, state State) {
 }
 
 func (w *webview) Destroy() {
+	w.stopReplies()
 	w.dropLoopback()
 	if w.uiThread != 0 && getCurrentThreadID() != w.uiThread && w.window != 0 {
 		w.Dispatch(func() { w.destroyWebViewOnUI() })

@@ -130,6 +130,18 @@ func TestReplyQueueCoalescesInOrder(t *testing.T) {
 	}
 }
 
+func TestStopRepliesClosesQueue(t *testing.T) {
+	var w webview
+	w.stopReplies()
+	if w.replies.enqueue("x();") {
+		t.Fatal("closed reply queue accepted a reply")
+	}
+	if js := w.replies.drain(); js != "" {
+		t.Fatalf("closed reply queue drained %q", js)
+	}
+	w.resolve("id", 0, "null") // must not start a loop or panic
+}
+
 func TestReplyScriptEmbedsRawJSON(t *testing.T) {
 	cases := []struct {
 		status int

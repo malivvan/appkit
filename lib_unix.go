@@ -246,6 +246,8 @@ type webview struct {
 	replies        replyQueue
 	replyOnce      sync.Once
 	replyWake      chan struct{}
+	replyDone      chan struct{}
+	replyStopOnce  sync.Once
 
 	eventsGlobal string
 
@@ -878,6 +880,16 @@ func (w *webview) registerSchemes() error {
 			destroy = freePinnedFn
 		}
 		stream := memInputStreamNew(dataPtr, len(body), destroy)
+		if stream == 0 {
+			if dataPtr != nil {
+				releasePinnedResponse(uintptr(dataPtr))
+			}
+			const gIOErrorFailed = 0
+			gerr := newErrorLiteral(ioErrorQuark(), gIOErrorFailed, "failed to create response stream")
+			schemeRequestFinishError(req, gerr)
+			freeError(gerr)
+			return 0
+		}
 		schemeRequestFinish(req, stream, int64(len(body)), mime)
 		gObjectUnref(stream)
 		return 0
@@ -959,6 +971,7 @@ func (w *webview) Window() unsafe.Pointer {
 }
 
 func (w *webview) Destroy() {
+	w.stopReplies()
 	w.dropLoopback()
 	hadWindow := w.window != 0 && w.ownsWindow
 	if w.window != 0 && w.ownsWindow {

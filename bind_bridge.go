@@ -409,13 +409,17 @@ type replyQueue struct {
 	pending   strings.Builder
 	hasItems  bool
 	scheduled bool
+	closed    bool
 }
 
 // enqueue appends one reply statement and reports whether the caller must wake
-// the per-view reply loop.
+// the per-view reply loop. A closed queue (destroyed view) drops replies.
 func (q *replyQueue) enqueue(script string) bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	if q.closed {
+		return false
+	}
 	q.pending.WriteString(script)
 	q.hasItems = true
 	if q.scheduled {
@@ -426,11 +430,13 @@ func (q *replyQueue) enqueue(script string) bool {
 }
 
 // drain returns every queued reply statement as one script and resets the
-// queue. It returns "" when nothing is pending.
+// queue. It returns "" when nothing is pending or the queue was closed.
 func (q *replyQueue) drain() string {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if !q.hasItems {
+	if !q.hasItems || q.closed {
+		q.pending.Reset()
+		q.hasItems = false
 		q.scheduled = false
 		return ""
 	}
@@ -441,19 +447,24 @@ func (q *replyQueue) drain() string {
 	return js
 }
 
+// close marks the queue closed and drops pending replies.
+func (q *replyQueue) close() {
+	q.mu.Lock()
+	q.closed = true
+	q.pending.Reset()
+	q.hasItems = false
+	q.scheduled = false
+	q.mu.Unlock()
+}
+
 // resolve queues one binding reply. A single per-view loop drains queued
 // replies and hands them to the engine together, so a burst of page->Go calls
 // costs one script evaluation while ordering stays FIFO.
 func (w *webview) resolve(id string, status int, resultJSON string) {
 	w.replyOnce.Do(func() {
 		w.replyWake = make(chan struct{}, 1)
-		go func() {
-			for range w.replyWake {
-				if js := w.replies.drain(); js != "" {
-					w.evalReplyBatch(js)
-				}
-			}
-		}()
+		w.replyDone = make(chan struct{})
+		go w.replyLoop()
 	})
 	if w.replies.enqueue(replyScript(id, status, resultJSON)) {
 		select {
@@ -461,6 +472,32 @@ func (w *webview) resolve(id string, status int, resultJSON string) {
 		default:
 		}
 	}
+}
+
+func (w *webview) replyLoop() {
+	for {
+		select {
+		case <-w.replyWake:
+			if js := w.replies.drain(); js != "" {
+				w.evalReplyBatch(js)
+			}
+		case <-w.replyDone:
+			return
+		}
+	}
+}
+
+// stopReplies ends the per-view reply loop when the view is destroyed so a
+// closed view does not retain a goroutine.
+func (w *webview) stopReplies() {
+	w.replyStopOnce.Do(func() {
+		w.replyOnce.Do(func() {
+			w.replyWake = make(chan struct{}, 1)
+			w.replyDone = make(chan struct{})
+		})
+		w.replies.close()
+		close(w.replyDone)
+	})
 }
 
 func jsonQuote(msg string) string {
