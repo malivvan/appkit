@@ -50,9 +50,9 @@ func fsContentFunc(root fs.FS, view *View) contentFunc {
 		if err != nil {
 			return nil
 		}
-		name := strings.TrimPrefix(u.Path, "/")
-		if name == "" {
-			name = "index.html"
+		name, ok := cleanContentPath(u.Path)
+		if !ok {
+			return nil
 		}
 		data, err := fs.ReadFile(root, name)
 		if err != nil {
@@ -77,6 +77,21 @@ func isHTMLFile(name string) bool {
 	default:
 		return false
 	}
+}
+
+// cleanContentPath normalizes a request path and rejects anything that is not a
+// valid fs.FS path (in particular traversal attempts). It collapses "." and ".."
+// segments and clamps at the content root, then verifies the result with
+// fs.ValidPath so a custom FS never receives a malformed or escaping name.
+func cleanContentPath(urlPath string) (string, bool) {
+	clean := strings.TrimPrefix(path.Clean("/"+urlPath), "/")
+	if clean == "" || clean == "." {
+		return "index.html", true
+	}
+	if strings.ContainsRune(clean, 0) || !fs.ValidPath(clean) {
+		return "", false
+	}
+	return clean, true
 }
 
 func contentTypeByName(name string) string {

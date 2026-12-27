@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 )
@@ -30,6 +31,21 @@ type subscription struct {
 }
 
 const eventsBindName = "__appkit_event__"
+
+var eventsGlobalRe = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]*$`)
+
+// validateEventsGlobal checks that an App.Events override is a valid JavaScript
+// identifier. The name is substituted into page-evaluated scripts (and used as
+// a window property), so anything else could inject code or break the bridge.
+func validateEventsGlobal(name string) error {
+	if name == "" {
+		return nil
+	}
+	if !eventsGlobalRe.MatchString(name) {
+		return fmt.Errorf("Events %q must be a valid JavaScript identifier", name)
+	}
+	return nil
+}
 
 func installEvents(w eventsEngine, global string) (*events, error) {
 	if global == "" {
@@ -140,7 +156,7 @@ func (e *events) Emit(name string, data ...any) error {
 
 	e.dispatch(name, raw)
 
-	js := "(function(){var g=window." + e.global + ";if(g&&g._dispatch){g._dispatch(" + jsonQuote(name) + "," + payload.String() + ");}})()"
+	js := "(function(){var g=window[" + jsonQuote(e.global) + "];if(g&&g._dispatch){g._dispatch(" + jsonQuote(name) + "," + payload.String() + ");}})()"
 	e.w.Dispatch(func() { e.w.Eval(js) })
 	return nil
 }

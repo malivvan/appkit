@@ -773,7 +773,7 @@ func scopeVars(appName string) map[string]string {
 	home, _ := os.UserHomeDir()
 	cfg, _ := os.UserConfigDir()
 	cache, _ := os.UserCacheDir()
-	appDir := strings.TrimSpace(appName)
+	appDir := slugifyAutostart(appName)
 	if appDir == "" {
 		appDir = "appkit"
 	}

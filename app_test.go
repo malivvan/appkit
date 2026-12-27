@@ -282,7 +282,7 @@ func TestEventsAPICustomGlobal(t *testing.T) {
 		t.Fatalf("Emit: %v", err)
 	}
 	ev := f.lastEval()
-	if !strings.Contains(ev, "window.acme;if(g&&g._dispatch){g._dispatch(\"ping\"") {
+	if !strings.Contains(ev, `window["acme"];if(g&&g._dispatch){g._dispatch("ping"`) {
 		t.Fatalf("Eval does not reach the acme global's _dispatch: %q", ev)
 	}
 }

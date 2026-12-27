@@ -426,11 +426,60 @@ func TestScopeVarsIncludeAppDirs(t *testing.T) {
 	if vars["HOME"] == "" {
 		t.Skip("home directory unavailable")
 	}
-	if !strings.Contains(filepath.ToSlash(vars["APPCONFIG"]), "/Demo") {
-		t.Fatalf("APPCONFIG = %q", vars["APPCONFIG"])
+	if filepath.Base(vars["APPCONFIG"]) != slugifyAutostart("Demo") {
+		t.Fatalf("APPCONFIG = %q, want slug %q", vars["APPCONFIG"], slugifyAutostart("Demo"))
+	}
+	// A traversal-shaped App.Name must not escape the config root: the joined
+	// app directory is always a single slugified component.
+	evil := scopeVars("../../etc")
+	if got := filepath.Base(evil["APPCONFIG"]); got != slugifyAutostart("../../etc") || strings.Contains(got, "..") {
+		t.Fatalf("APPCONFIG app dir not sanitized: %q (full %q)", got, evil["APPCONFIG"])
 	}
 	if _, err := os.Stat(vars["HOME"]); err != nil {
 		t.Skipf("home %q unavailable: %v", vars["HOME"], err)
+	}
+}
+
+func TestValidateEventsGlobal(t *testing.T) {
+	for _, valid := range []string{"", "events", "myEvents", "_events", "$ev"} {
+		if err := validateEventsGlobal(valid); err != nil {
+			t.Errorf("validateEventsGlobal(%q) = %v, want nil", valid, err)
+		}
+	}
+	for _, bad := range []string{"events;alert(1)//", "foo bar", "foo.bar", "1events", "a-b"} {
+		if err := validateEventsGlobal(bad); err == nil {
+			t.Errorf("validateEventsGlobal(%q) = nil, want error", bad)
+		}
+	}
+	// resolveViewSecurity must reject a bad Events name.
+	cfg := testSetup(Security{})
+	cfg.Events = "bad name"
+	if _, err := resolveViewSecurity(cfg, &View{}, 1); err == nil {
+		t.Fatal("resolveViewSecurity must reject an invalid App.Events name")
+	}
+}
+
+func TestCleanContentPath(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+		ok   bool
+	}{
+		{"/", "index.html", true},
+		{"/index.html", "index.html", true},
+		{"/app/../index.html", "index.html", true},
+		{"/../../etc/passwd", "etc/passwd", true}, // clamped inside the content root
+		{"/a//b.css", "a/b.css", true},
+		{"/with\x00nul", "", false},
+	}
+	for _, tc := range cases {
+		got, ok := cleanContentPath(tc.in)
+		if ok != tc.ok || (ok && got != tc.want) {
+			t.Errorf("cleanContentPath(%q) = %q, %v; want %q, %v", tc.in, got, ok, tc.want, tc.ok)
+		}
+		if ok && strings.Contains(got, "..") {
+			t.Errorf("cleanContentPath(%q) = %q still contains ..", tc.in, got)
+		}
 	}
 }
 

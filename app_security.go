@@ -100,6 +100,9 @@ func resolveViewSecurity(cfg *appSetup, view *View, index uint64) (*viewSecurity
 	if err := validateSecurity(sec); err != nil {
 		return nil, fmt.Errorf("appkit: security: %w", err)
 	}
+	if err := validateEventsGlobal(cfg.Events); err != nil {
+		return nil, fmt.Errorf("appkit: security: %w", err)
+	}
 	label := strings.TrimSpace(view.Label)
 	if label == "" {
 		label = "view-" + strconv.FormatUint(index, 10)
