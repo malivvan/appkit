@@ -36,7 +36,8 @@
       atomic replace/rollback, manager API, tests, Makefile targets.
 - [x] **Phase 2 — Global shortcuts (`shortcut/`)**: purego port (macOS Carbon,
       Windows RegisterHotKey, Linux/X11 XGrabKey, ErrUnsupported elsewhere) + tests.
-- [ ] **Phase 3 — Native menus (`menu/`)**.
+- [x] **Phase 3 — Native menus (`menu/`)**: purego port (macOS NSMenu, Windows
+      Win32 menu, ErrUnsupported elsewhere) + tests.
 - [ ] **Phase 4 — Multi-window**.
 - [ ] **Phase 5 — README + Makefile + final verification**.
 - [ ] **Final review**: verify against plan, fix gaps/bugs, final commit.
