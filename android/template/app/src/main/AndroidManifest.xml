@@ -53,6 +53,10 @@
         <receiver
             android:name=".AppkitNotificationReceiver"
             android:exported="false" />
+        <!-- Receives scheduled alarms (Android.Schedule); not exported. -->
+        <receiver
+            android:name=".AppkitAlarmReceiver"
+            android:exported="false" />
 {{FOREGROUND_SERVICE}}
 {{BOOT_RECEIVER}}
 {{PUSH_SERVICE}}

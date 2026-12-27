@@ -120,6 +120,19 @@ func (androidManager) PushToken() string {
 	return s
 }
 
+// Schedule arms a one-shot background alarm that delivers payload as the
+// "common:schedule" event. json: {"id":int,"triggerAtMs":epochMillis,"payload":"..."}.
+// Exact alarms are used when permitted (Android 12+ SCHEDULE_EXACT_ALARM),
+// otherwise inexact-and-idle.
+func (androidManager) Schedule(jsonPayload string) {
+	androidBridgeVoidString("schedule", jsonPayload)
+}
+
+// CancelSchedule disarms a previously scheduled alarm by id.
+func (androidManager) CancelSchedule(id int) {
+	androidBridgeVoidInt("cancelSchedule", id)
+}
+
 // SecureSet stores a key-value pair in encrypted storage.
 func (androidManager) SecureSet(key, value string) error {
 	if key == "" {
@@ -637,6 +650,15 @@ var nativeToolCatalog = []NativeTool{
 		InputSchema: androidObjectSchema(map[string]any{
 			"key": androidStringSchema("Permission key from the catalog"),
 		}, "key"),
+	},
+	{
+		Name:        "android.schedule",
+		Description: "Arm a one-shot background alarm that delivers a payload as the common:schedule event.",
+		InputSchema: androidObjectSchema(map[string]any{
+			"id":          map[string]any{"type": "integer", "description": "Alarm id"},
+			"triggerAtMs": map[string]any{"type": "integer", "description": "Epoch milliseconds"},
+			"payload":     androidStringSchema("Payload delivered with the event"),
+		}, "triggerAtMs"),
 	},
 }
 

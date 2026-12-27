@@ -252,5 +252,22 @@ func AndroidTools() []Tool {
 				return string(b), nil
 			},
 		},
+		{
+			Name:        "android.schedule",
+			Description: "Arm a one-shot background alarm that delivers a payload as the common:schedule event.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"id":          map[string]any{"type": "integer"},
+					"triggerAtMs": map[string]any{"type": "integer"},
+					"payload":     map[string]any{"type": "string"},
+				},
+				"required": []string{"triggerAtMs"},
+			},
+			Handler: func(args json.RawMessage) (any, error) {
+				appkit.Android.Schedule(string(args))
+				return `{"ok":true}`, nil
+			},
+		},
 	}
 }

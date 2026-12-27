@@ -14,7 +14,7 @@
 
 | Step | Status | Notes |
 |------|--------|-------|
-| S1 iframe confinement (Android/Windows) | ✅ | Top-frame guard in `initBridgeHead` precedes the session token; Android `addDocumentStartJavaScript` restricted to the app origin; tests added. |
+| S1 iframe confinement (Android/Windows) | ✅ | Top-frame guard in `initBridgeHead` precedes the session token (covers every backend including Windows WebView2, which uses `AddScriptToExecuteOnDocumentCreated`); Android `documentStartJavaScript` restricted to the app origin; tests added. |
 | S2 binding-name hardening | ✅ | Extended `reservedWindowNames` (`__proto__`, `constructor`, `prototype`, `window`, `globalThis`, `toString`, …); JS installs via `Object.defineProperty`; tests added. |
 | S3 single-instance hardening | ✅ | Bounded read + connection cap + `SO_PEERCRED`/`LOCAL_PEERCRED` UID check + per-user 0700 fallback dir + socket `0600`. |
 | S4 session token fail-closed | ✅ | `randomSessionToken` returns an error instead of a timestamp fallback. |
@@ -22,12 +22,34 @@
 | S6 scope symlink/port | ✅ | `resolveScopePath` resolves symlinks on the existing prefix; `normalizedPort` collapses default ports; tests added. |
 | C1 typed-nil error | ✅ | `isNilErrorValue` in `wrapBinding`; test added. |
 | C2 queue backpressure | ✅ | `workQueue.do` caps at 4096 and rejects excess calls with an error reply. |
-| Chat-app closures | ✅ | `onNewIntent` + cold-start deep-link routing (`app:newIntent`), rich notifications (id/channel/group/actions/inline reply, `cancelNotification`/`cancelAllNotifications`, `AppkitNotificationReceiver`), desktop notify click (`Options.OnClick` on the session bus), opt-in FCM push (`push: fcm: true`, `AppkitPushService`, `Android.PushToken()`, `common:push` events). |
+| Chat-app closures | ✅ | `onNewIntent` + cold-start deep-link routing (`app:newIntent`), rich notifications (id/channel/group/actions/inline reply, `cancelNotification`/`cancelAllNotifications`, `AppkitNotificationReceiver`), desktop notify click (`Options.OnClick` on the session bus), opt-in FCM push (`push: fcm: true`, `AppkitPushService`, `Android.PushToken()`, `common:push` events), background scheduling (`Android.Schedule`/`CancelSchedule`, `AppkitAlarmReceiver`, `common:schedule`). |
 | MCP-gateway closures | ✅ | Accessibility event/state forwarding to Go/JS (`android:accessibilityEvent`, `android:accessibilityState` via JNI exports); UI-tree snapshot + `findNodes` + node actions (`click`/`longClick`/`scroll`/`focus`/`setText`); screenshot capture (`common:screenshot`, Android 11+); `Android.Accessibility*` API; `Android.Tools()` JSON-Schema catalog; `mcp/` stdio JSON-RPC server + `demo/mcpgateway` example. |
 
 **How to execute the remaining steps:** work top-to-bottom through the
 "Appendix — how to act on this (ordered)" list. Each batch below was landed as
 its own commit; the test/verification used is noted in each commit message.
+
+**Deferred optional items (explicitly out of scope per the plan):**
+- C.2 #4 media/voip call path (marked "Optional; scope later").
+- D.2 #7 granular accessibility permission scoping (marked "Optional; document
+  a scope extension").
+- Windows S1 uses the cross-backend top-frame guard rather than migrating to
+  the newer WebView2 `AddScriptToExecuteOnDocumentCreatedWithOptions` API,
+  avoiding a dependency on an interface version that may not be present at
+  runtime.
+
+**Final verification performed (this implementation pass):**
+- `gofmt -l .` clean; `go vet ./...` (host, darwin, windows) clean;
+  `golangci-lint run ./...` 0 issues (host, darwin, windows); `make
+  check-imports` ok.
+- `go test -short ./...` green, plus new tests for the init-script frame guard,
+  binding denylist, scope port/symlink handling, typed-nil error, same-UID peer
+  trust, oversized single-instance message drop, push config/manifest, and the
+  MCP server.
+- `make cross cross-bsd cross-android cmd-build cmd-vet cmd-test` green.
+- Environment note: the unskipped GUI test `TestCreationTimeGeometry` fails on
+  this headless host (no window manager; `xvfb-run` unavailable), unrelated to
+  these changes.
 >
 > **Scope reviewed:** the whole repository — the `appkit` core (app/bind/view/
 > lib files), the JS bridge, the security model, the `cmd/` packer module, the

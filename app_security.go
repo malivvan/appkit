@@ -175,13 +175,13 @@ func filterBindingsForSecurity(vs *viewSecurity, binds []bindItem, unbinds []str
 	if vs == nil || !vs.strict {
 		return binds, unbinds
 	}
-	keptBinds := binds[:0]
+	keptBinds := make([]bindItem, 0, len(binds))
 	for _, b := range binds {
 		if vs.allows(b.name) {
 			keptBinds = append(keptBinds, b)
 		}
 	}
-	keptUnbinds := unbinds[:0]
+	keptUnbinds := make([]string, 0, len(unbinds))
 	for _, name := range unbinds {
 		if vs.allows(name) {
 			keptUnbinds = append(keptUnbinds, name)

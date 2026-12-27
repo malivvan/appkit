@@ -1,6 +1,7 @@
 package com.malivvan.appkit;
 
 import android.app.Activity;
+import android.app.AlarmManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -92,11 +93,17 @@ public class AppkitBridge {
     public static final String ACTION_NOTIFICATION_ACTION = "com.malivvan.appkit.NOTIF_ACTION";
     public static final String REPLY_KEY = "appkit.reply";
 
+    // Background scheduling extras shared with AppkitAlarmReceiver.
+    public static final String ACTION_SCHEDULE = "com.malivvan.appkit.SCHEDULE";
+    public static final String EXTRA_SCHEDULE_ID = "appkit.schedule.id";
+    public static final String EXTRA_SCHEDULE_PAYLOAD = "appkit.schedule.payload";
+
     // The live bridge instance so the broadcast receiver (same process) can
     // emit notification-action events without an Activity reference.
     private static volatile AppkitBridge instance;
     private static volatile String pendingNotificationEvent;
     private static volatile String pendingPushEvent;
+    private static volatile String pendingScheduleEvent;
     private volatile boolean pageLoaded = false;
     private String pendingNewIntent = null;
 
@@ -262,6 +269,11 @@ public class AppkitBridge {
             pendingPushEvent = null;
             emitEvent("common:push", pp);
         }
+        String ps = pendingScheduleEvent;
+        if (ps != null) {
+            pendingScheduleEvent = null;
+            emitEvent("common:schedule", ps);
+        }
     }
 
     /**
@@ -379,6 +391,19 @@ public class AppkitBridge {
             b.emitEvent("common:push", json);
         } else {
             pendingPushEvent = json;
+        }
+    }
+
+    /**
+     * Emit a scheduled-alarm event from {@link AppkitAlarmReceiver}. Buffered
+     * until the page is ready when necessary.
+     */
+    public static void emitScheduleEvent(String json) {
+        AppkitBridge b = instance;
+        if (b != null && b.initialized && b.pageLoaded) {
+            b.emitEvent("common:schedule", json);
+        } else {
+            pendingScheduleEvent = json;
         }
     }
 
@@ -1106,6 +1131,66 @@ public class AppkitBridge {
                 nm.cancelAll();
             } catch (Exception e) {
                 Log.e(TAG, "cancelAllNotifications failed", e);
+            }
+        });
+    }
+
+    /**
+     * Arm a one-shot background alarm that delivers its payload as the
+     * "common:schedule" event. json: {"id":int,"triggerAtMs":epochMillis,"payload":"..."}.
+     * Uses exact alarms when permitted (Android 12+ SCHEDULE_EXACT_ALARM),
+     * otherwise inexact-and-idle.
+     */
+    public void schedule(final String json) {
+        mainHandler.post(() -> {
+            try {
+                JSONObject o = new JSONObject(json);
+                int id = o.optInt("id", 0);
+                long triggerAt = o.optLong("triggerAtMs",
+                        System.currentTimeMillis() + 60_000L);
+                String payload = o.optString("payload", "{}");
+                Intent intent = new Intent(activity, AppkitAlarmReceiver.class)
+                        .setAction(ACTION_SCHEDULE)
+                        .putExtra(EXTRA_SCHEDULE_ID, id)
+                        .putExtra(EXTRA_SCHEDULE_PAYLOAD, payload);
+                PendingIntent pi = PendingIntent.getBroadcast(
+                        activity, id, intent, pendingFlags(false));
+                AlarmManager am = (AlarmManager) activity.getSystemService(Context.ALARM_SERVICE);
+                if (am != null) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        if (am.canScheduleExactAlarms()) {
+                            am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi);
+                        } else {
+                            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi);
+                        }
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi);
+                    } else {
+                        am.setExact(AlarmManager.RTC_WAKEUP, triggerAt, pi);
+                    }
+                }
+                emitEvent("common:schedule", "{\"ok\":true,\"id\":" + id + "}");
+            } catch (Exception e) {
+                Log.e(TAG, "schedule failed", e);
+                emitEvent("common:schedule", "{\"ok\":false}");
+            }
+        });
+    }
+
+    /** Disarm a previously scheduled alarm by id. */
+    public void cancelSchedule(final int id) {
+        mainHandler.post(() -> {
+            try {
+                Intent intent = new Intent(activity, AppkitAlarmReceiver.class)
+                        .setAction(ACTION_SCHEDULE)
+                        .putExtra(EXTRA_SCHEDULE_ID, id);
+                PendingIntent pi = PendingIntent.getBroadcast(
+                        activity, id, intent, pendingFlags(false));
+                AlarmManager am = (AlarmManager) activity.getSystemService(Context.ALARM_SERVICE);
+                if (am != null) am.cancel(pi);
+                pi.cancel();
+            } catch (Exception e) {
+                Log.e(TAG, "cancelSchedule failed", e);
             }
         });
     }
