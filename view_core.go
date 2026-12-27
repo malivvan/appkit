@@ -131,7 +131,9 @@ const appRegionScriptTmpl = `(function() {
   var elMap = new Map();    // element -> 'drag' | 'no-drag' (last rule wins)
   var dragRects = [];
   var noDragRects = [];
-  var lastSig = '';
+  var lastDrag = null;      // previous posted rects (only serialize on change)
+  var lastNoDrag = null;
+  var scanTimer = 0;        // slow rescan interval while the document loads
   var dirty = true;         // styles may have changed -> rescan selectors (initial scan too)
   var fetchedTexts = {};    // stylesheet href -> raw css text (fetched once)
   var fetching = {};        // stylesheet href -> true while a fetch is in flight
@@ -271,10 +273,25 @@ const appRegionScriptTmpl = `(function() {
     return changed;
   }
 
+  function sameRects(a, b) {
+    if (a.length !== b.length) { return false; }
+    for (var i = 0; i < a.length; i++) {
+      if (a[i].x !== b[i].x || a[i].y !== b[i].y ||
+          a[i].w !== b[i].w || a[i].h !== b[i].h) { return false; }
+    }
+    return true;
+  }
+
   function postRegions() {
-    var sig = JSON.stringify({ drag: dragRects, noDrag: noDragRects });
-    if (sig === lastSig) { return; }
-    lastSig = sig;
+    // The per-frame path used to JSON.stringify the whole region set just to
+    // detect changes; compare the rect arrays field-by-field instead and only
+    // serialize when a rect actually moved.
+    if (lastDrag !== null &&
+        sameRects(dragRects, lastDrag) && sameRects(noDragRects, lastNoDrag)) {
+      return;
+    }
+    lastDrag = dragRects;
+    lastNoDrag = noDragRects;
     if (POST_REGIONS) {
       var b = bridge();
       if (b) {
@@ -288,7 +305,7 @@ const appRegionScriptTmpl = `(function() {
 
   function update() {
     if (dirty) { dirty = false; scanStyles(); }
-    if (collectRects()) { lastSig = ''; }
+    collectRects();
     postRegions();
   }
 
@@ -378,14 +395,24 @@ const appRegionScriptTmpl = `(function() {
       update();
       window.requestAnimationFrame(loop);
     })();
-  // A slow timer re-scans even if the fast loop's scans ran before the page
-  // finished building its DOM/styles (document-start runs early). Forcing
-  // dirty here guarantees late-appearing drag boxes are picked up even if
-  // the 'load'/'resize' events are missed.
-    window.setInterval(function() { dirty = true; }, 300);
+  // While the document is still loading (document-start runs early), a slow
+  // timer forces a rescan so late-appearing drag boxes are picked up even if
+  // events are missed. Once 'load' fires, the MutationObserver and stylesheet
+  // fetch callbacks cover later style/DOM edits, so the idle polling stops.
+    if (document.readyState !== 'complete') {
+      scanTimer = window.setInterval(function() { dirty = true; }, 300);
+    }
+    function markDirty() { dirty = true; }
+    function pageLoaded() {
+      dirty = true;
+      if (scanTimer && typeof window.clearInterval === 'function') {
+        window.clearInterval(scanTimer);
+        scanTimer = 0;
+      }
+    }
 
-    window.addEventListener('resize', function() { dirty = true; }, { passive: true });
-    window.addEventListener('load', function() { dirty = true; });
+    window.addEventListener('resize', markDirty, { passive: true });
+    window.addEventListener('load', pageLoaded);
 
     window.addEventListener('mousedown', function(event) {
       var x = event.clientX, y = event.clientY;
