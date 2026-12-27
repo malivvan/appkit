@@ -214,7 +214,7 @@ func register(h Hotkey, handler func()) (func(), error) {
 	var stopOnce sync.Once
 	go func() {
 		// All Xlib access for this Display stays on this goroutine.
-		defer pr.Close()
+		defer func() { _ = pr.Close() }()
 		cleanup := func() {
 			for _, ig := range ignored {
 				xUngrabKey(display, int32(keycode), mods|ig, root)

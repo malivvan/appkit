@@ -2413,14 +2413,14 @@ public class AppkitBridge {
             NotificationManager.Policy p = nm.getNotificationPolicy();
             JSONObject policy = new JSONObject();
             if (p != null) {
-                policy.put("priorityCallers", p.priorityCallers);
+                policy.put("priorityCallers", p.priorityCallSenders);
                 policy.put("priorityCategories", p.priorityCategories);
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    policy.put("priorityMessageCategories", p.priorityMessageCategories);
+                    policy.put("priorityMessageCategories", p.priorityMessageSenders);
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    policy.put("priorityConversationCategories", p.priorityConversationCategories);
-                    policy.put("suppressedEffects", p.suppressedEffects);
+                    policy.put("priorityConversationCategories", p.priorityConversationSenders);
+                    policy.put("suppressedEffects", p.suppressedVisualEffects);
                 }
             }
             return new JSONObject().put("ok", true).put("filter", filter)
@@ -2448,15 +2448,19 @@ public class AppkitBridge {
         mainHandler.post(() -> {
             try {
                 JSONObject o = new JSONObject(json == null ? "{}" : json);
-                int callers = o.optInt("priorityCallers",
-                        NotificationManager.Policy.PRIORITY_CALLERS_ALL);
                 int cats = o.optInt("priorityCategories", 0);
+                int callers = o.optInt("priorityCallers",
+                        NotificationManager.Policy.PRIORITY_SENDERS_ANY);
+                int messages = o.optInt("priorityMessageCategories", 0);
                 NotificationManager.Policy p;
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    p = new NotificationManager.Policy(callers, cats,
-                            o.optInt("priorityMessageCategories", 0));
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    // -1 leaves the public suppressed-effects and conversation
+                    // fields unset, matching the 3-arg constructor's defaults.
+                    p = new NotificationManager.Policy(cats, callers, messages,
+                            o.optInt("suppressedEffects", -1),
+                            o.optInt("priorityConversationCategories", -1));
                 } else {
-                    p = new NotificationManager.Policy(callers, cats);
+                    p = new NotificationManager.Policy(cats, callers, messages);
                 }
                 NotificationManager nm =
                         (NotificationManager) activity.getSystemService(Context.NOTIFICATION_SERVICE);

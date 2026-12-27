@@ -12,7 +12,6 @@ import (
 	"errors"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"unsafe"
 )
 
@@ -56,10 +55,6 @@ func Attach(handle unsafe.Pointer, items []Item) error { return attachNative(han
 
 // Remove tears down any menu installed by Set/Attach.
 func Remove() { removeNative() }
-
-var nextItemID atomic.Int32
-
-func newItemID() int32 { return nextItemID.Add(1) }
 
 // accelerator is a parsed "Ctrl+Shift+S" style shortcut.
 type accelerator struct {

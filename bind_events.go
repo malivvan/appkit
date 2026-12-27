@@ -42,7 +42,7 @@ func validateEventsGlobal(name string) error {
 		return nil
 	}
 	if !eventsGlobalRe.MatchString(name) {
-		return fmt.Errorf("Events %q must be a valid JavaScript identifier", name)
+		return fmt.Errorf("invalid App.Events name %q: must be a valid JavaScript identifier", name)
 	}
 	return nil
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"unsafe"
 
 	"github.com/malivvan/purego/objc"
@@ -23,7 +24,11 @@ var (
 	menuMu       sync.Mutex
 	menuDelegate objc.ID
 	menuHandlers = map[int32]func(){}
+
+	nextItemID atomic.Int32
 )
+
+func newItemID() int32 { return nextItemID.Add(1) }
 
 func menuSel(name string) objc.SEL {
 	if v, ok := menuSelCache.Load(name); ok {
