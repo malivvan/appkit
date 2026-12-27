@@ -33,3 +33,20 @@ func TestMainActivityPinsTextZoom(t *testing.T) {
 		t.Fatal("MainActivity must pin WebSettings text zoom to 100% to match desktop text rendering")
 	}
 }
+
+// TestMainActivityMatchesDesktopFontMetrics guards desktop rendering parity:
+// Android WebView clamps fonts to an 8px minimum; desktop engines have no such
+// floor and use 16px standard / 13px monospace defaults.
+func TestMainActivityMatchesDesktopFontMetrics(t *testing.T) {
+	src := readMainActivityTemplate(t)
+	for _, want := range []string{
+		"settings.setMinimumFontSize(1)",
+		"settings.setMinimumLogicalFontSize(1)",
+		"settings.setDefaultFontSize(16)",
+		"settings.setDefaultFixedFontSize(13)",
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("MainActivity must call %s to match desktop font metrics", want)
+		}
+	}
+}

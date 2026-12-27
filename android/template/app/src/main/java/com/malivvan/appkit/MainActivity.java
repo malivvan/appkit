@@ -163,6 +163,12 @@ public class MainActivity extends AppCompatActivity {
         // Keep text at the authored size regardless of the system font scale
         // (WebView otherwise multiplies text zoom by Configuration.fontScale).
         settings.setTextZoom(100);
+        // Match the desktop engines' font metrics: no 8px minimum clamp and
+        // the 16px standard / 13px monospace defaults.
+        settings.setMinimumFontSize(1);
+        settings.setMinimumLogicalFontSize(1);
+        settings.setDefaultFontSize(16);
+        settings.setDefaultFixedFontSize(13);
         settings.setRenderPriority(WebSettings.RenderPriority.HIGH);
 
         // Enable debugging in debug builds
