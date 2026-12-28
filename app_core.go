@@ -66,8 +66,8 @@ type App struct {
 	// Exit quits the app when its last window closes.
 	Exit bool
 
-	// Tray installs a tray icon and menu for the duration of Wait.
-	Tray *systray.Config
+	// Systray installs a tray icon and menu for the duration of Wait.
+	Systray *systray.Config
 
 	scopeOnce sync.Once
 	scope     *appRuntime
@@ -76,7 +76,7 @@ type App struct {
 type appSetup struct {
 	Name     string
 	Exit     bool
-	Tray     *systray.Config
+	Systray  *systray.Config
 	Icon     []byte
 	ID       string
 	Exec     func(args []string)
@@ -118,7 +118,7 @@ func snapshotSetup(a *App) appSetup {
 	return appSetup{
 		Name:     a.Name,
 		Exit:     a.Exit,
-		Tray:     a.Tray,
+		Systray:  a.Systray,
 		Icon:     a.Icon,
 		ID:       a.ID,
 		Exec:     a.Exec,
@@ -186,7 +186,7 @@ func (s *appRuntime) startIcons(w *webview) {
 		if len(icon) == 0 {
 			icon = embeddedIcon
 		}
-		if s.cfg.Tray != nil {
+		if s.cfg.Systray != nil {
 			s.trayIcon = scaleIconPNG(icon, trayIconSize)
 		}
 		if w != nil {
@@ -224,8 +224,8 @@ func (a *App) Wait() error {
 	if err := a.start(s); err != nil {
 		return err
 	}
-	if s.cfg.Tray != nil {
-		if err := systray.Set(s.cfg.ID, s.trayIconForWait(), *s.cfg.Tray); err != nil {
+	if s.cfg.Systray != nil {
+		if err := systray.Set(s.cfg.ID, s.trayIconForWait(), *s.cfg.Systray); err != nil {
 			return fmt.Errorf("appkit: systray: %w", err)
 		}
 		defer systray.Remove()

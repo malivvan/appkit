@@ -25,14 +25,14 @@ func uniqueID(name string) string {
 	return fmt.Sprintf("native-instance-test-%s-%d", name, os.Getpid())
 }
 
-func TestSnapshotConfigCarriesTray(t *testing.T) {
+func TestSnapshotConfigCarriesSystray(t *testing.T) {
 	cfg := &systray.Config{Tooltip: "snapshot-test"}
-	got := snapshotSetup(&App{Name: "snapshot-test", Tray: cfg})
-	if got.Tray != cfg {
-		t.Fatalf("snapshot Tray = %v, want the committed config pointer", got.Tray)
+	got := snapshotSetup(&App{Name: "snapshot-test", Systray: cfg})
+	if got.Systray != cfg {
+		t.Fatalf("snapshot Systray = %v, want the committed config pointer", got.Systray)
 	}
-	if snapshotSetup(&App{}).Tray != nil {
-		t.Fatal("snapshot Tray should be nil when App.Tray is unset")
+	if snapshotSetup(&App{}).Systray != nil {
+		t.Fatal("snapshot Systray should be nil when App.Systray is unset")
 	}
 }
 

@@ -1,6 +1,7 @@
 # appkit
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/malivvan/appkit.svg)](https://pkg.go.dev/github.com/malivvan/appkit)
+[![Release](https://img.shields.io/github/v/release/malivvan/appkit.svg?sort=semver)](https://github.com/malivvan/appkit/releases/latest)
 [![CI](https://github.com/malivvan/appkit/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/malivvan/appkit/actions/workflows/ci.yml)
 [![codecov](https://codecov.io/gh/malivvan/appkit/branch/master/graph/badge.svg)](https://codecov.io/gh/malivvan/appkit)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -29,6 +30,19 @@ One declarative Go API gives you:
 The full API reference lives on [pkg.go.dev](https://pkg.go.dev/github.com/malivvan/appkit).
 This README is the guide to the concepts and the build tooling.
 
+Install the CLI with:
+
+```sh
+go install github.com/malivvan/appkit/cmd@latest
+```
+
+`go install` names the binary `cmd`; rename it to `appkit` to match the examples
+below:
+
+```sh
+mv "$(go env GOPATH)/bin/cmd" "$(go env GOPATH)/bin/appkit"
+```
+
 ## Contents
 
 - [Installation](#installation)
@@ -50,7 +64,7 @@ This README is the guide to the concepts and the build tooling.
   - [Native dialogs](#native-dialogs)
   - [Clipboard](#clipboard)
   - [Notifications](#notifications)
-  - [Tray](#tray)
+  - [Systray](#systray)
   - [Single instance](#single-instance)
   - [Autostart](#autostart)
   - [Open and reveal](#open-and-reveal)
@@ -64,7 +78,7 @@ This README is the guide to the concepts and the build tooling.
   - [How Android apps run](#how-android-apps-run)
   - [Android Go API](#android-go-api)
   - [App events](#app-events)
-  - [Special permissions and bound services](#special-permissions-and-bound-services)
+  - [Permissions and Services](#permissions-and-services)
   - [Build tool and CLI](#build-tool-and-cli)
   - [Configuration reference](#configuration-reference)
   - [Permissions and signing](#permissions-and-signing)
@@ -284,7 +298,7 @@ Settings are frozen on the first method call (`Show`, `Wait`, `Backend`, ...).
 | `Security` | `Security` | Opt-in CSP, capability, navigation and engine-version policy (see [Security](#security)). |
 | `Events` | `string` | Rename the page-side events global (default `events`). |
 | `Bind` | `map[string]any` | App-wide bindings installed in every view. |
-| `Tray` | `*systray.Config` | Tray icon and menu installed for the duration of `Wait`. |
+| `Systray` | `*systray.Config` | Systray icon and menu installed for the duration of `Wait`. |
 | `Icon` | `[]byte` | App icon as PNG bytes (defaults to the built-in `app.png`). |
 | `Exec` | `func(args []string)` | Enables single-instance mode: later launches forward their arguments and exit. |
 
@@ -727,13 +741,13 @@ Unsupported environments return `notify.ErrUnsupported`; a platform without a
 working notification mechanism returns `notify.ErrUnavailable` (for example
 macOS requires a bundled `.app` the user granted Notification permission).
 
-### Tray
+### Systray
 
 `github.com/malivvan/appkit/systray` puts a declarative icon and menu in the OS
-tray/menu bar. `App.Tray` is installed for the duration of `App.Wait`:
+tray/menu bar. `App.Systray` is installed for the duration of `App.Wait`:
 
 ```go
-app.Tray = &systray.Config{
+app.Systray = &systray.Config{
 	Tooltip: "My App",
 	OnClick: func() { view.Show() },
 	Items: []systray.Item{
@@ -1081,7 +1095,7 @@ menus are text-only.
 
 | Feature | macOS | Windows | Linux/BSD | Android |
 |---|---|---|---|---|
-| Tray icon and menu | `NSStatusItem` | `Shell_NotifyIcon` + popup menu | D-Bus StatusNotifierItem + `com.canonical.dbusmenu` | `ErrUnsupported` |
+| Systray icon and menu | `NSStatusItem` | `Shell_NotifyIcon` + popup menu | D-Bus StatusNotifierItem + `com.canonical.dbusmenu` | `ErrUnsupported` |
 | Application menu bar | Global `NSMenu` (`SetMenu`/`AttachMenu`) | Per-window `AttachMenu` | `ErrUnsupported` (use tray/in-page menus) | `ErrUnsupported` |
 | Context menu | `NSMenu` pop-up | `TrackPopupMenu` | `ErrUnsupported` (use tray/in-page menus) | `ErrUnsupported` |
 
@@ -1138,7 +1152,7 @@ results are delivered to the page through the events bridge as
 `common:capture`, `common:keyboard`, `common:motion`, `common:proximity`,
 `common:install`, `common:exactAlarm`,
 `common:callScreeningRole`, `common:push`). See
-[Special permissions and bound services](#special-permissions-and-bound-services)
+[Permissions and Services](#permissions-and-services)
 for how each capability is enabled and granted on Android.
 
 ### App events
@@ -1168,7 +1182,7 @@ forwarded to the page's events bridge under their names
 (`android:ActivityResumed`, `android:BatteryChanged`, ...), so JavaScript can
 observe them with `events.on("android:ActivityResumed", handler)`.
 
-### Special permissions and bound services
+### Permissions and Services
 
 Each capability below is opt-in through a permission key in `appkit.yml`
 (`appkit perm add <key>`) or, for FCM, the `push:` section. The matching
@@ -1557,7 +1571,7 @@ boot receiver (`boot`), push service (`push.fcm`), and library-injected
 permissions such as `USE_BIOMETRIC` are only declared when their key is
 enabled. A default `appkit init` + `appkit build` APK therefore avoids the
 sensitive components that trigger Google Play Protect's sideload block. See
-[Special permissions and bound services](#special-permissions-and-bound-services)
+[Permissions and Services](#permissions-and-services)
 for the runtime check/request APIs and where the user grants each one.
 
 Release APKs read the keystore from environment variables (which override the

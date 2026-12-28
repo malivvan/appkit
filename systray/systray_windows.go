@@ -278,7 +278,7 @@ func ensureInit() error {
 
 		trayWndProcCB = purego.NewCallback(trayWndProc)
 		winProcCB = purego.NewCallback(winMenuWndProc)
-		classNamePtr = utf16Ptr("NativeTrayWindow")
+		classNamePtr = utf16Ptr("NativeSystrayWindow")
 		menuOwnerClass = utf16Ptr("NativeMenuWindow")
 		hInst := getModuleHandleW(nil)
 		registerClass := func(name *uint16, proc uintptr, icon uintptr) bool {
@@ -445,9 +445,9 @@ func trayWndProc(hwnd uintptr, msg uint32, wParam, lParam unsafe.Pointer) uintpt
 			if right != nil {
 				right()
 			}
-			showTrayMenu(hwnd)
+			showSystrayMenu(hwnd)
 		case wmContextMenu:
-			showTrayMenu(hwnd)
+			showSystrayMenu(hwnd)
 		}
 		return 0
 	case wmClose:
@@ -457,7 +457,7 @@ func trayWndProc(hwnd uintptr, msg uint32, wParam, lParam unsafe.Pointer) uintpt
 		mu.Lock()
 		own := ownsLoop
 		mu.Unlock()
-		freeTrayResources()
+		freeSystrayResources()
 		if own {
 			postQuitMessage(0)
 		}
@@ -488,7 +488,7 @@ func winMenuWndProc(hwnd, msg, wparam, lparam uintptr) uintptr {
 	return defWindowProcW(hwnd, msg, wparam, lparam)
 }
 
-func showTrayMenu(hwnd uintptr) {
+func showSystrayMenu(hwnd uintptr) {
 	mu.Lock()
 	menu := hMenu
 	mu.Unlock()
@@ -610,11 +610,11 @@ func run(id string, icon []byte, cfg Config) error {
 		dispatchMessageW(&msg)
 	}
 
-	detachTray()
+	detachSystray()
 	return nil
 }
 
-func freeTrayResources() {
+func freeSystrayResources() {
 	mu.Lock()
 	if hicon != 0 {
 		destroyIcon(hicon)
@@ -631,7 +631,7 @@ func freeTrayResources() {
 	unregisterWinIDs(ids)
 }
 
-func detachTray() {
+func detachSystray() {
 	mu.Lock()
 	h := trayHwnd
 	r := running
@@ -667,10 +667,10 @@ func stop() {
 		postMessageW(h, wmClose, 0, 0)
 		return
 	}
-	detachTray()
+	detachSystray()
 }
 
-func remove() { detachTray() }
+func remove() { detachSystray() }
 
 func hiconFromPNG(png []byte) (uintptr, error) {
 	if len(png) == 0 {

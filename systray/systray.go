@@ -2,7 +2,7 @@
 // with a menu in the OS tray/menu bar, native application menu bars, and
 // pop-up context menus.
 //
-// Tray icons and their menus are supported on macOS (NSStatusItem), Windows
+// Systray icons and their menus are supported on macOS (NSStatusItem), Windows
 // (Shell_NotifyIcon) and Linux/BSD (D-Bus StatusNotifierItem with
 // com.canonical.dbusmenu). Application menu bars are supported on macOS
 // (NSApplication.mainMenu) and Windows (per-window menu bar; attach with the

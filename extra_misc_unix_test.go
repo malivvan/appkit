@@ -334,7 +334,7 @@ func TestUnixAppExtraMisc(t *testing.T) {
 
 	// Wait with a tray fails cleanly when no session bus is available.
 	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent/appkit-test-bus")
-	if err := (&App{Name: "Wait Tray", Tray: &systray.Config{}}).Wait(); err == nil {
+	if err := (&App{Name: "Wait Systray", Systray: &systray.Config{}}).Wait(); err == nil {
 		t.Fatal("Wait with unavailable tray bus should fail")
 	}
 	if err := (*App)(nil).Wait(); err == nil {
@@ -351,7 +351,7 @@ func TestUnixAppExtraMisc(t *testing.T) {
 	setVar(t, &gtk4, true)
 	setVar(t, &haveGdkIcons, false)
 	setVar(t, &haveX11Icons, false)
-	s2 := &appRuntime{cfg: appSetup{Name: "Icons", Tray: &systray.Config{}, Icon: embeddedIcon}}
+	s2 := &appRuntime{cfg: appSetup{Name: "Icons", Systray: &systray.Config{}, Icon: embeddedIcon}}
 	s2.startIcons(&webview{})
 	<-s2.iconsReady
 

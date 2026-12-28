@@ -32,9 +32,9 @@ func TestAppCoreCoverageHelpers(t *testing.T) {
 
 	// startIcons with a tray config scales the tray icon and closes ready.
 	s := &appRuntime{cfg: appSetup{
-		Name: "Coverage",
-		Tray: &systray.Config{},
-		Icon: embeddedIcon,
+		Name:    "Coverage",
+		Systray: &systray.Config{},
+		Icon:    embeddedIcon,
 	}}
 	s.startIcons(nil)
 	if icon := s.trayIconForWait(); len(icon) == 0 {

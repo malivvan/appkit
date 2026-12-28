@@ -70,8 +70,8 @@ func TestItemProperties(t *testing.T) {
 	}
 }
 
-func buildTestTray(items []Item) *linuxTray {
-	t := &linuxTray{menuByID: map[int32]*itemState{}}
+func buildTestSystray(items []Item) *linuxSystray {
+	t := &linuxSystray{menuByID: map[int32]*itemState{}}
 	next := int32(1)
 	var walk func([]Item)
 	walk = func(level []Item) {
@@ -96,7 +96,7 @@ func TestBuildLayoutAndGroupProperties(t *testing.T) {
 		{Separator: true},
 		{Label: "More", Submenu: []Item{{Label: "Sub"}}},
 	}
-	tr := buildTestTray(items)
+	tr := buildTestSystray(items)
 	m := &dbusMenuService{tray: tr}
 
 	root := m.buildLayout(0, -1, 0)
@@ -143,7 +143,7 @@ func TestAdvancePastSubmenu(t *testing.T) {
 
 func TestMenuEventClick(t *testing.T) {
 	clicked := 0
-	tr := buildTestTray([]Item{{Label: "Open", OnClick: func() { clicked++ }}})
+	tr := buildTestSystray([]Item{{Label: "Open", OnClick: func() { clicked++ }}})
 	m := &dbusMenuService{tray: tr}
 
 	if err := m.Event(1, "not-clicked", dbus.MakeVariant(""), 0); err != nil {
@@ -176,7 +176,7 @@ func TestMenuEventClick(t *testing.T) {
 
 func TestSNIServiceCallbacks(t *testing.T) {
 	var click, dbl, right int
-	tr := &linuxTray{
+	tr := &linuxSystray{
 		onClickFn:       func() { click++ },
 		onDoubleClickFn: func() { dbl++ },
 		onRightClickFn:  func() { right++ },
@@ -190,7 +190,7 @@ func TestSNIServiceCallbacks(t *testing.T) {
 		t.Fatalf("callbacks = %d %d %d, want 1 1 1", click, dbl, right)
 	}
 
-	empty := &sniService{tray: &linuxTray{}}
+	empty := &sniService{tray: &linuxSystray{}}
 	_ = empty.Activate(0, 0)
 	_ = empty.SecondaryActivate(0, 0)
 	_ = empty.ContextMenu(0, 0)

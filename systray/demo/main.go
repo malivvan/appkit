@@ -48,7 +48,7 @@ func main() {
 		},
 	}
 
-	fmt.Println("Tray running. Right-click the tray icon for the menu.")
+	fmt.Println("Systray running. Right-click the tray icon for the menu.")
 	fmt.Println("Click Quit to exit.")
 	if err := systray.Run("appkit-tray-demo", icon, cfg); err != nil {
 		fmt.Println("Run error:", err)

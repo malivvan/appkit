@@ -105,7 +105,7 @@ func main() {
 
 	var w *appkit.View
 	if *trayFn && !*selftest {
-		app.Tray = &systray.Config{
+		app.Systray = &systray.Config{
 			Tooltip: "appkit demo",
 			Items: []systray.Item{
 				{Label: "Show", OnClick: func() {

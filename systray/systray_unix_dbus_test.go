@@ -41,7 +41,7 @@ func startTestSessionBus(t *testing.T) string {
 	return sc.Text()
 }
 
-func testTrayPNG(t *testing.T) []byte {
+func testSystrayPNG(t *testing.T) []byte {
 	t.Helper()
 	img := image.NewRGBA(image.Rect(0, 0, 2, 2))
 	img.SetRGBA(0, 0, color.RGBA{R: 255, A: 255})
@@ -52,7 +52,7 @@ func testTrayPNG(t *testing.T) []byte {
 	return buf.Bytes()
 }
 
-func resetLinuxTray(t *testing.T) {
+func resetLinuxSystray(t *testing.T) {
 	t.Helper()
 	linuxMu.Lock()
 	if linuxT != nil {
@@ -62,7 +62,7 @@ func resetLinuxTray(t *testing.T) {
 	linuxMu.Unlock()
 }
 
-func TestSessionBusTrayLifecycle(t *testing.T) {
+func TestSessionBusSystrayLifecycle(t *testing.T) {
 	// No session bus: Set reports the connection error.
 	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent/appkit-dbus-test")
 	if err := Set("x", nil, Config{}); err == nil {
@@ -70,17 +70,17 @@ func TestSessionBusTrayLifecycle(t *testing.T) {
 	}
 
 	t.Setenv("DBUS_SESSION_BUS_ADDRESS", startTestSessionBus(t))
-	icon := testTrayPNG(t)
+	icon := testSystrayPNG(t)
 
 	// Empty id, no icon and Title fallback tooltip.
-	if err := Set("", nil, Config{Title: "Tray Title"}); err != nil {
+	if err := Set("", nil, Config{Title: "Systray Title"}); err != nil {
 		t.Fatalf("Set fallback: %v", err)
 	}
 	if err := Set("again", nil, Config{}); err != ErrAlreadyRunning {
 		t.Fatalf("second Set = %v, want ErrAlreadyRunning", err)
 	}
 	Remove()
-	resetLinuxTray(t)
+	resetLinuxSystray(t)
 
 	clicked := 0
 	cfg := Config{
@@ -98,7 +98,7 @@ func TestSessionBusTrayLifecycle(t *testing.T) {
 	if err := Set("appkit-test-tray", icon, cfg); err != nil {
 		t.Fatalf("Set: %v", err)
 	}
-	defer resetLinuxTray(t)
+	defer resetLinuxSystray(t)
 	if x, y, w, h := Bounds(); x != 0 || y != 0 || w != 0 || h != 0 {
 		t.Fatalf("Bounds = %d,%d,%d,%d", x, y, w, h)
 	}
@@ -144,7 +144,7 @@ func TestSessionBusTrayLifecycle(t *testing.T) {
 
 	// Run/Stop lifecycle.
 	Remove()
-	resetLinuxTray(t)
+	resetLinuxSystray(t)
 	done := make(chan error, 1)
 	go func() { done <- Run("appkit-run-tray", icon, Config{Items: cfg.Items}) }()
 	deadline := time.Now().Add(2 * time.Second)

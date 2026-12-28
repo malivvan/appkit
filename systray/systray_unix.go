@@ -50,7 +50,7 @@ type itemState struct {
 	checked bool
 }
 
-type linuxTray struct {
+type linuxSystray struct {
 	conn      *dbus.Conn
 	props     *prop.Properties
 	menuProps *prop.Properties
@@ -96,7 +96,7 @@ type menuEvent struct {
 
 var (
 	linuxMu sync.Mutex
-	linuxT  *linuxTray
+	linuxT  *linuxSystray
 )
 
 func set(id string, icon []byte, cfg Config) error {
@@ -107,7 +107,7 @@ func set(id string, icon []byte, cfg Config) error {
 	}
 	linuxMu.Unlock()
 
-	t := &linuxTray{
+	t := &linuxSystray{
 		menuByID:        make(map[int32]*itemState),
 		status:          sniStatusActive,
 		onClickFn:       cfg.OnClick,
@@ -153,7 +153,7 @@ func remove() { stop() }
 
 func bounds() (x, y, w, h int) { return 0, 0, 0, 0 }
 
-func (t *linuxTray) create(id string, icon []byte, cfg Config) error {
+func (t *linuxSystray) create(id string, icon []byte, cfg Config) error {
 	conn, err := dbus.ConnectSessionBus()
 	if err != nil {
 		return fmt.Errorf("systray: connect to session bus: %w", err)
@@ -344,7 +344,7 @@ func (t *linuxTray) create(id string, icon []byte, cfg Config) error {
 	return nil
 }
 
-func (t *linuxTray) watchWatcherRestart() {
+func (t *linuxSystray) watchWatcherRestart() {
 	ch := make(chan *dbus.Signal, 4)
 	t.conn.Signal(ch)
 	defer t.conn.RemoveSignal(ch)
@@ -374,7 +374,7 @@ func (t *linuxTray) watchWatcherRestart() {
 	}
 }
 
-func (t *linuxTray) registerWithWatcher() error {
+func (t *linuxSystray) registerWithWatcher() error {
 	obj := t.conn.Object(watcherInterface, watcherPath)
 	call := obj.Call(watcherInterface+".RegisterStatusNotifierItem", 0, t.busName)
 	if call.Err != nil {
@@ -383,7 +383,7 @@ func (t *linuxTray) registerWithWatcher() error {
 	return nil
 }
 
-func (t *linuxTray) destroy() {
+func (t *linuxSystray) destroy() {
 	t.mu.Lock()
 	if t.conn == nil {
 		t.mu.Unlock()
@@ -406,7 +406,7 @@ func (t *linuxTray) destroy() {
 	}
 }
 
-func (t *linuxTray) setIcon(png []byte) error {
+func (t *linuxSystray) setIcon(png []byte) error {
 	w, h, argb, err := argbFromPNG(png)
 	if err != nil {
 		return fmt.Errorf("convert PNG to ARGB: %w", err)
@@ -419,7 +419,7 @@ func (t *linuxTray) setIcon(png []byte) error {
 	return nil
 }
 
-func (t *linuxTray) setTooltip(text string) {
+func (t *linuxSystray) setTooltip(text string) {
 	t.mu.Lock()
 	t.tooltip = text
 	t.mu.Unlock()
@@ -428,7 +428,7 @@ func (t *linuxTray) setTooltip(text string) {
 	_ = t.conn.Emit(sniPath, sniInterface+".NewTitle")
 }
 
-func (t *linuxTray) setMenu(items []Item) {
+func (t *linuxSystray) setMenu(items []Item) {
 	t.mu.Lock()
 	t.menuRoot = items
 	t.menuByID = make(map[int32]*itemState)
@@ -452,7 +452,7 @@ func (t *linuxTray) setMenu(items []Item) {
 	_ = t.conn.Emit(menuPath, menuInterface+".LayoutUpdated", rev, int32(0))
 }
 
-type sniService struct{ tray *linuxTray }
+type sniService struct{ tray *linuxSystray }
 
 func (s *sniService) Activate(_, _ int32) *dbus.Error {
 	if s.tray.onClickFn != nil {
@@ -479,7 +479,7 @@ func (s *sniService) Scroll(_ int32, _ string) *dbus.Error {
 	return nil
 }
 
-type dbusMenuService struct{ tray *linuxTray }
+type dbusMenuService struct{ tray *linuxSystray }
 
 func (m *dbusMenuService) GetLayout(parentID int32, recursionDepth int32, _ []string) (uint32, buildPlan, *dbus.Error) {
 	m.tray.mu.RLock()

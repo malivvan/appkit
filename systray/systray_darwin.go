@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	targetClassName       = "NativeTrayTarget"
+	targetClassName       = "NativeSystrayTarget"
 	menuDelegateClassName = "AppkitMenuDelegate"
 
 	nsApplicationActivationPolicyAccessory = 1
@@ -116,7 +116,7 @@ func ensureInit() error {
 				{
 					Cmd: sel("trayStop"),
 					Fn: func(_self objc.ID, _cmd objc.SEL) {
-						detachTray()
+						detachSystray()
 						mu.Lock()
 						own := ownsLoop
 						mu.Unlock()
@@ -362,11 +362,11 @@ func run(id string, icon []byte, cfg Config) error {
 	app := class("NSApplication").Send(sel("sharedApplication"))
 	app.Send(sel("run"))
 
-	detachTray()
+	detachSystray()
 	return nil
 }
 
-func detachTray() {
+func detachSystray() {
 	mu.Lock()
 	t := trayTarget
 	it := trayItem

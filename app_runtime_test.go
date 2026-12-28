@@ -126,7 +126,7 @@ func TestOnAppWindowClosedUsesActiveRuntime(t *testing.T) {
 	}
 }
 
-func TestTrayIconForWaitFallback(t *testing.T) {
+func TestSystrayIconForWaitFallback(t *testing.T) {
 	s := &appRuntime{}
 	icon := s.trayIconForWait()
 	if len(icon) == 0 {
