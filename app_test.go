@@ -590,10 +590,10 @@ func fsys(files map[string]string) fs.FS {
 }
 
 func TestServeAppFSNil(t *testing.T) {
-	if got := fsContentFunc(nil, nil); got != nil {
+	if got := fsContentFunc(nil); got != nil {
 		t.Fatalf("serveAppFS(nil) = %v, want nil", got)
 	}
-	if got := fsContentFunc(fsys(map[string]string{testIndex: "x"}), nil); got == nil {
+	if got := fsContentFunc(fsys(map[string]string{testIndex: "x"})); got == nil {
 		t.Fatal("serveAppFS with content = nil, want a resolver")
 	}
 }
@@ -602,7 +602,7 @@ func TestServeAppFSMapping(t *testing.T) {
 	serve := fsContentFunc(fsys(map[string]string{
 		testIndex: testHTML,
 		"app.css": testCSSBody,
-	}), nil)
+	}))
 	if resp := serve(&contentRequest{URL: "app://app/app.css"}); resp == nil || string(resp.Body) != testCSSBody || resp.MIME != "text/css; charset=utf-8" {
 		t.Fatalf("app.css served as %+v, want body{} css", resp)
 	}
@@ -619,7 +619,7 @@ func TestServeAppFSMapping(t *testing.T) {
 	}
 }
 
-func TestServeAppFSRendersHTMLTemplates(t *testing.T) {
+func TestServeAppFSServesHTMLVerbatim(t *testing.T) {
 	app := &App{Name: "templated", Exit: true}
 	view := &View{URL: "app://app/page.html", Width: 800, Height: 600}
 	view.app = app
@@ -632,56 +632,50 @@ func TestServeAppFSRendersHTMLTemplates(t *testing.T) {
 	if got := (*View)(nil).App(); got != nil {
 		t.Fatalf("nil View.App() = %v, want nil", got)
 	}
+	const pageHTML = `<h1>{{.App.Name}}</h1><p>{{.URL}} {{.Width}}x{{.Height}} {{.App.Exit}}</p>`
 	const rawHTML = `<script>const t = "{{literal}}";</script>`
 	serve := fsContentFunc(fsys(map[string]string{
-		"page.html": `<h1>{{.App.Name}}</h1><p>{{.URL}} {{.Width}}x{{.Height}} {{.App.Exit}}</p>`,
+		"page.html": pageHTML,
 		"raw.html":  rawHTML,
 		"note.txt":  "{{.App.Name}}",
-	}), view)
-	req := &contentRequest{URL: "app://app/page.html"}
-	resp := serve(req)
-	if resp == nil {
-		t.Fatal("page.html served nothing")
-	}
-	if want := "<h1>templated</h1><p>app://app/page.html 800x600 true</p>"; string(resp.Body) != want {
-		t.Fatalf("rendered page.html = %q, want %q", resp.Body, want)
-	}
-	if resp.MIME != "text/html; charset=utf-8" {
-		t.Fatalf("rendered page.html MIME = %q, want text/html", resp.MIME)
-	}
-	if req.View != view {
-		t.Fatalf("request.View = %v, want the served view", req.View)
-	}
-	if resp := serve(&contentRequest{URL: "app://app/raw.html"}); resp == nil || string(resp.Body) != rawHTML {
-		t.Fatalf("raw.html = %+v, want it served verbatim", resp)
-	}
-	if resp := serve(&contentRequest{URL: "app://app/note.txt"}); resp == nil || string(resp.Body) != "{{.App.Name}}" {
-		t.Fatalf("note.txt = %+v, want it served verbatim (not HTML)", resp)
-	}
-	// html/template must escape View data: a name carrying markup can never be
-	// injected into the served page (guards against a text/template regression).
-	app.Name = `<b>&"x"</b>`
-	esc := serve(&contentRequest{URL: "app://app/page.html"})
-	if esc == nil || strings.Contains(string(esc.Body), "<b>") || !strings.Contains(string(esc.Body), "&lt;b&gt;") {
-		t.Fatalf("rendered page.html = %q, want App.Name HTML-escaped", esc.Body)
+	}))
+	for _, tc := range []struct {
+		name string
+		url  string
+		want string
+		mime string
+	}{
+		{"page.html", "app://app/page.html", pageHTML, "text/html; charset=utf-8"},
+		{"raw.html", "app://app/raw.html", rawHTML, "text/html; charset=utf-8"},
+		{"note.txt", "app://app/note.txt", "{{.App.Name}}", "text/plain; charset=utf-8"},
+	} {
+		resp := serve(&contentRequest{URL: tc.url})
+		if resp == nil {
+			t.Fatalf("%s served nothing", tc.name)
+		}
+		if string(resp.Body) != tc.want {
+			t.Fatalf("%s = %q, want verbatim %q", tc.name, resp.Body, tc.want)
+		}
+		if resp.MIME != tc.mime {
+			t.Fatalf("%s MIME = %q, want %q", tc.name, resp.MIME, tc.mime)
+		}
 	}
 }
 
-func TestStartViewServerRendersForTheView(t *testing.T) {
+func TestStartViewServerServesRawForTheView(t *testing.T) {
 	setScope(t, &appRuntime{cfg: appSetup{FS: fsys(map[string]string{
 		testIndex: `<h1>{{.App.Name}}</h1>`,
 		"app.css": testCSSBody,
 	})}})
 	view := &View{}
-	view.app = &App{Name: "looped"}
 	srv, err := activeRuntime.Load().startContentServer(view)
 	if err != nil {
 		t.Fatalf("startViewServer: %v", err)
 	}
 	t.Cleanup(func() { _ = srv.Close() })
 	addr := srv.ln.Addr().String()
-	if status, _, body := loopbackRawGet(t, addr, "/"); !strings.HasPrefix(status, "HTTP/1.1 200") || body != "<h1>looped</h1>" {
-		t.Fatalf("GET / = %q %q, want 200 with the rendered index.html", status, body)
+	if status, _, body := loopbackRawGet(t, addr, "/"); !strings.HasPrefix(status, "HTTP/1.1 200") || body != `<h1>{{.App.Name}}</h1>` {
+		t.Fatalf("GET / = %q %q, want 200 with the verbatim index.html", status, body)
 	}
 	if status, _, body := loopbackRawGet(t, addr, "/app.css"); !strings.HasPrefix(status, "HTTP/1.1 200") || body != testCSSBody {
 		t.Fatalf("GET /app.css = %q %q, want 200 with the raw css", status, body)
@@ -923,7 +917,7 @@ func TestLoopbackServesBodyAndMIME(t *testing.T) {
 }
 
 func TestLoopbackServesAppFSAndNotFound(t *testing.T) {
-	serve := fsContentFunc(fsys(map[string]string{testIndex: "<h1>root</h1>", "app.css": testCSSBody}), nil)
+	serve := fsContentFunc(fsys(map[string]string{testIndex: "<h1>root</h1>", "app.css": testCSSBody}))
 	srv, base, err := startLocalServer(serve)
 	if err != nil {
 		t.Fatalf("listenLoopbackHTTP: %v", err)

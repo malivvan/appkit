@@ -156,7 +156,7 @@ func TestFinalPermissionsBranches(t *testing.T) {
 
 func TestFinalContentAndIconBranches(t *testing.T) {
 	root := fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("<p>hi</p>")}}
-	serve := fsContentFunc(root, nil)
+	serve := fsContentFunc(root)
 	if serve == nil {
 		t.Fatal("fsContentFunc returned nil")
 	}

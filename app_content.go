@@ -1,14 +1,11 @@
 package appkit
 
 import (
-	"bytes"
 	"fmt"
-	"html/template"
 	"io/fs"
 	"net/url"
 	"path"
 	"strings"
-	"sync"
 )
 
 // schemeName is the custom URL scheme App.FS content is served under. Virtual
@@ -31,7 +28,6 @@ const (
 type contentRequest struct {
 	Method string
 	URL    string
-	View   *View
 }
 
 type contentResponse struct {
@@ -41,12 +37,11 @@ type contentResponse struct {
 
 type contentFunc func(*contentRequest) *contentResponse
 
-// fsContentFunc serves App.FS under the app:// origin. Asset bytes are read from
-// the FS on each request; parsed HTML templates are cached separately (see
-// parsedTemplate). That keeps dynamic FS implementations correct at the cost of
-// re-reading static assets on reload — acceptable because embed.FS reads are
-// cheap and the engine caches responses per page load.
-func fsContentFunc(root fs.FS, view *View) contentFunc {
+// fsContentFunc serves App.FS under the app:// origin. Asset bytes are read
+// verbatim from the FS on each request - pages are not templated server-side.
+// Expose dynamic data to a page through a binding (for example a custom
+// function in View.Bind) instead of server-side rendering.
+func fsContentFunc(root fs.FS) contentFunc {
 	if root == nil {
 		return nil
 	}
@@ -63,24 +58,7 @@ func fsContentFunc(root fs.FS, view *View) contentFunc {
 		if err != nil {
 			return nil
 		}
-		if r.View == nil {
-			r.View = view
-		}
-		if isHTMLFile(name) {
-			if rendered, ok := renderTemplate(view, name, data); ok {
-				data = rendered
-			}
-		}
 		return &contentResponse{Body: data, MIME: contentTypeByName(name)}
-	}
-}
-
-func isHTMLFile(name string) bool {
-	switch strings.ToLower(path.Ext(name)) {
-	case ".html", ".htm":
-		return true
-	default:
-		return false
 	}
 }
 
@@ -150,74 +128,6 @@ func resolveAppURL(base, raw string) string {
 	return out
 }
 
-// templateCacheSize bounds the parsed-template cache. App.FS carries a handful
-// of HTML pages, so the cap only guards against a pathological dynamic FS.
-const templateCacheSize = 256
-
-type templateCacheEntry struct {
-	src  []byte
-	tmpl *template.Template
-}
-
-var htmlTemplateCache = struct {
-	mu      sync.Mutex
-	entries map[string]templateCacheEntry
-}{entries: make(map[string]templateCacheEntry)}
-
-// parsedTemplate returns a cached parsed template for name, re-parsing only
-// when the source bytes differ from the cached copy. Parsing HTML templates on
-// every page load (including reloads and multi-view apps) is pure waste when
-// App.FS serves the same bytes; comparing the source keeps the cache correct
-// for dynamic filesystems too. Parsed html/template values are safe for
-// concurrent Execute.
-func parsedTemplate(name string, data []byte) *template.Template {
-	cache := &htmlTemplateCache
-	cache.mu.Lock()
-	if e, ok := cache.entries[name]; ok && bytes.Equal(e.src, data) {
-		cache.mu.Unlock()
-		return e.tmpl
-	}
-	cache.mu.Unlock()
-
-	tmpl, err := template.New(name).Parse(string(data))
-	if err != nil {
-		return nil
-	}
-	src := append([]byte(nil), data...)
-	cache.mu.Lock()
-	if _, exists := cache.entries[name]; !exists && len(cache.entries) >= templateCacheSize {
-		// Evict a single arbitrary entry instead of clearing the whole cache.
-		for k := range cache.entries {
-			delete(cache.entries, k)
-			break
-		}
-	}
-	cache.entries[name] = templateCacheEntry{src: src, tmpl: tmpl}
-	cache.mu.Unlock()
-	return tmpl
-}
-
-// renderTemplate executes an HTML page from App.FS as a template with the
-// requesting View as its data. It uses html/template (never text/template) so
-// contextual auto-escaping applies to every action: a page can never emit
-// markup out of View data that was not meant as markup. A parse or execute
-// failure reports ok=false, and the caller serves the original bytes verbatim.
-func renderTemplate(view *View, name string, data []byte) (rendered []byte, ok bool) {
-	if view == nil {
-		return nil, false
-	}
-	tmpl := parsedTemplate(name, data)
-	if tmpl == nil {
-		return nil, false
-	}
-	var buf bytes.Buffer
-	buf.Grow(len(data) + 64)
-	if err := tmpl.Execute(&buf, view); err != nil {
-		return nil, false
-	}
-	return buf.Bytes(), true
-}
-
 func invokeContentFunc(serve contentFunc, req *contentRequest) (resp *contentResponse) {
 	defer func() {
 		if recover() != nil {
@@ -256,7 +166,7 @@ func (s *appRuntime) startContentServer(v *View) (*localServer, error) {
 	if s.cfg.FS == nil {
 		return nil, nil
 	}
-	srv, _, err := startLocalServerWithCSP(fsContentFunc(s.cfg.FS, v), viewCSP(v))
+	srv, _, err := startLocalServerWithCSP(fsContentFunc(s.cfg.FS), viewCSP(v))
 	if err != nil {
 		return nil, fmt.Errorf("appkit: serve App.FS for a view: %w", err)
 	}

@@ -18,7 +18,8 @@
 
 - [x] **S1+S2+S5** — validate `App.Events`, clean `app://` paths, slugify scope app dir.
 - [x] **S3+S4** — sanitize packer names/.desktop Exec; single-instance hardening.
-- [x] **C1+C2+C3+P1** — template cache, workQueue compaction, pin drain, icon bounds.
+- [x] **C2+C3+P1** — workQueue compaction, pin drain, icon bounds (C1 became
+  obsolete when HTML template rendering was removed).
 - [x] **C4+C5+C6+C7** — update streaming, shortcut poll, macOS pools, version token.
 - [x] **S6/P2/P3/P4** — constant-time session compare + P2/P3/P4 doc notes.
 - [x] **Final review** — verify, fix gaps, final commit.
@@ -56,7 +57,6 @@ update-test`, `make fcm-build fcm-test`, and `go test -race` on `systray/`,
 | S3 | Low | `cmd/pack_*.go` | Packer output paths are built from unsanitized config names (write-outside-output-dir) |
 | S4 | Low | `app_instance_unix.go` | Single-instance socket chmod-after-listen window; `App.Exec` panic crashes process; cred-fallback trusts |
 | S5 | Low | `bind_core.go` | `$APPCONFIG`/`$APPLOCALDATA`/… scope vars join an unsanitized `App.Name` |
-| C1 | Minor | `app_content.go` | Template cache clears *all* entries at cap (thundering re-parse) |
 | C2 | Minor | `bind_core.go` | `workQueue` reslice retains the backing array at peak size until drained empty |
 | C3 | Minor | `lib_unix_pin.go` | Pinned-response registry only released by GDestroyNotify (no teardown drain) |
 | C4 | Minor | `update/source.go` | `Download` buffers the whole binary (up to 1 GiB) in memory |
@@ -64,7 +64,6 @@ update-test`, `make fcm-build fcm-test`, and `go test -race` on `systray/`,
 | C6 | Minor | `systray/systray_darwin.go`, `shortcut/shortcut_darwin.go` | objc objects allocated without an autorelease pool on the calling goroutine |
 | C7 | Info | `update/update.go` | `{version}` asset token formatting can mismatch GitHub tag spelling |
 | P1 | Minor | `app_icon.go` | `scaleIconPNG` has no source-dimension cap and uses a naive box filter |
-| P2 | Info | `app_content.go` | Assets re-read from the FS on every request (templates are cached; bytes are not) |
 | P3 | Info | `bind_core.go` | `matchGlobSegments` `**` recursion is worst-case O(n²) (bounded in practice) |
 | P4 | Info | `update/source.go` | Default 30 s client with no per-request user agent override on download is fine; document only |
 
@@ -186,17 +185,6 @@ local, low-stakes comparison; note it for completeness.
 
 ## 3. Correctness fixes
 
-### C1 — HTML template cache evicts everything at capacity
-
-**File:** `app_content.go` (`parsedTemplate`).
-
-**Problem.** `if len(cache.entries) >= templateCacheSize { clear(cache.entries) }`
-wipes the whole cache, so an app with >256 HTML pages re-parses them in waves.
-
-**Fix.** Evict a single arbitrary entry (map iteration is non-deterministic in
-Go, which is fine for a cache) instead of clearing all, or drop the entry just
-replaced. Keep the cap.
-
 ### C2 — `workQueue` backing array is retained at peak size
 
 **File:** `bind_core.go` (`workQueue.drain`).
@@ -293,15 +281,6 @@ prefix, for `"v"+ver.String()`). Add a test.
 area sampling (already box-averaged). A tiny amount of code; the icon is
 developer-supplied so this is purely a DoS/robustness guard.
 
-### P2 — Assets are re-read from the FS per request
-
-**File:** `app_content.go` (`fsContentFunc`).
-
-**Fix (optional).** The HTML parse is cached; the raw bytes are not. For apps
-with many views/reloads, add a small LRU byte cache (or accept the current cost
-and document). Low priority — most backends already hold a pinned/cached path
-and `embed.FS` reads are cheap.
-
 ### P3 — `matchGlobSegments` `**` recursion is worst-case O(n²)
 
 **File:** `bind_core.go` (`matchGlobSegments`).
@@ -349,6 +328,6 @@ under a headless CI without a window manager).
 1. **S1 + S2 + S5** (binding/security surface, smallest blast radius, tests
    already in the right files).
 2. **S3 + S4** (packers + single-instance; config validation + recover).
-3. **C1 + C2 + C3 + P1** (small correctness/perf in core).
+3. **C2 + C3 + P1** (small correctness/perf in core).
 4. **C4 + C5 + C6 + C7** (the newer `update`/`shortcut`/`menu` packages).
 5. Full definition-of-done pass and a final commit.

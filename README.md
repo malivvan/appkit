@@ -17,8 +17,7 @@ One declarative Go API gives you:
 
 - frameless, transparent windows with CSS drag regions (or OS chrome with
   `View.Frame`)
-- a secure `app://` origin that serves your `io/fs.FS` and renders HTML pages as
-  auto-escaped templates
+- a secure `app://` origin that serves your `io/fs.FS` files verbatim
 - typed Go ↔ JavaScript bindings and a two-way event bus
 - native dialogs, notifications, system tray, native menus and context menus,
   clipboard, autostart, single-instance locking, open/reveal, and app icons
@@ -252,9 +251,8 @@ context menus) is provided by the purego `systray` package; see
   cadence.
 - **Served content, not `file://`.** With `App.FS` set, pages are served from a
   uniform **`app://`** origin (or an in-process
-  `https://appkit.localhost/` origin on Android). HTML files are parsed with
-  `html/template` and executed with the requesting `*View` as data - every
-  interpolation is contextually auto-escaped.
+  `https://appkit.localhost/` origin on Android). Files are served verbatim with
+  their MIME types; dynamic data reaches the page through bindings.
 - **A kind-dispatched bridge.** `App.Bind` / `View.Bind` maps become page
   functions/properties. The Go value's kind alone chooses the behavior; there is
   no struct walking, method expansion, or tag reflection. Calls travel over the
@@ -355,19 +353,43 @@ the same loopback mode on other platforms. `SharedArrayBuffer` is available on
 every backend (`crypto.subtle`, `getUserMedia`, `localStorage` included).
 
 Request `app://app/index.html` (or `app://app/` for `index.html`) to load a file;
-the URL path is resolved inside `App.FS` (`index.html`, `app.css`, ...). HTML
-files (`.html`, `.htm`) are parsed with `html/template` and executed with the
-requesting `*View` as data, so exported `View` fields and `View.App` are
-available and auto-escaped:
+the URL path is resolved inside `App.FS` (`index.html`, `app.css`, ...). HTML and
+other assets are served **verbatim** with a MIME type based on the extension -
+server-side templating is intentionally not built in.
 
-```html
-<h1>{{.App.Name}}</h1>
-<p>{{.URL}} - {{.Width}}x{{.Height}}</p>
+To pass view or app metadata to the page, bind a custom function. For example,
+the values that a page template used to receive (`App.Name`, `View.URL`,
+`View.Width`, `View.Height`) can be exposed as a binding and rendered by the page:
+
+```go
+view.Bind = map[string]any{
+	"view.info": func() map[string]any {
+		return map[string]any{
+			"app":    app.Name,
+			"url":    view.URL,
+			"width":  view.Width,
+			"height": view.Height,
+		}
+	},
+}
 ```
 
-If parsing or execution fails, the original bytes are served verbatim. A MIME
-map covers HTML, CSS, JS/MJS, JSON, text, SVG, PNG/JPEG/GIF/ICO, WOFF/WOFF2 and
-WASM; unknown extensions are `application/octet-stream`.
+```html
+<h1 id="title"></h1>
+<p id="meta"></p>
+<script>
+  const info = await window.view.info();
+  document.getElementById('title').textContent = info.app;
+  document.getElementById('meta').textContent =
+    `${info.url} - ${info.width}x${info.height}`;
+</script>
+```
+
+Because the data arrives as JSON and is written through DOM APIs such as
+`textContent`, escaping markup is the page's responsibility.
+
+A MIME map covers HTML, CSS, JS/MJS, JSON, text, SVG, PNG/JPEG/GIF/ICO, WOFF/WOFF2
+and WASM; unknown extensions are `application/octet-stream`.
 
 ### Bindings
 
@@ -653,8 +675,7 @@ documents the manual startup-breakdown and memory-soak procedures.
 Deliberately out of scope for now: raw `ArrayBuffer` binary return paths, a
 streaming channel primitive, a `View`-level hidden-until-ready flag (call
 `view.Hide()` immediately after `Show` and `view.Show()` in `View.Ready` until
-one exists), WebView2 suspend/resume, and caching static assets outside HTML
-templates.
+one exists), WebView2 suspend/resume, and caching static assets.
 
 ## Desktop services
 
@@ -1753,7 +1774,7 @@ Measured on Linux/amd64 (i5-8250U, Go 1.27.5) with
 | `BenchmarkCallBindingReplyScript` | 5873 | 793 | 26 |
 | `BenchmarkWorkQueueDrain` (64 tasks) | 5324 | 2310 | 11 |
 | `BenchmarkReplyQueueBatch` (32 replies) | 3225 | 5360 | 8 |
-| `BenchmarkContentServe/html-template` | 6736 | 896 | 24 |
+| `BenchmarkContentServe/html` | 1421 | 368 | 9 |
 | `BenchmarkContentServe/css` | 1003 | 320 | 6 |
 
 Node bridge micro-benchmark (`go test -run TestBridgeJSMicroBench -v .`):

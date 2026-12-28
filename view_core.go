@@ -655,7 +655,7 @@ func (a *App) showInitialView(view *View) error {
 	}
 	view.sec = sec
 	view.app = a
-	w, err := newView(view, fsContentFunc(cfg.FS, view))
+	w, err := newView(view, fsContentFunc(cfg.FS))
 	view.sec = nil
 	if err != nil {
 		view.app = nil

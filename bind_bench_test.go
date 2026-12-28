@@ -80,12 +80,11 @@ func BenchmarkReplyQueueBatch(b *testing.B) {
 
 func BenchmarkContentServe(b *testing.B) {
 	fsys := fstest.MapFS{
-		"index.html": &fstest.MapFile{Data: []byte("<!doctype html><h1>{{.Width}}x{{.Height}}</h1>")},
+		"index.html": &fstest.MapFile{Data: []byte("<!doctype html><h1>content</h1>")},
 		"app.css":    &fstest.MapFile{Data: []byte("body{margin:0}")},
 	}
-	view := &View{Width: 800, Height: 600}
-	serve := fsContentFunc(fsys, view)
-	b.Run("html-template", func(b *testing.B) {
+	serve := fsContentFunc(fsys)
+	b.Run("html", func(b *testing.B) {
 		b.ReportAllocs()
 		for i := 0; i < b.N; i++ {
 			if resp := serve(&contentRequest{URL: "app://app/index.html"}); resp == nil {

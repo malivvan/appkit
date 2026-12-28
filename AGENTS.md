@@ -36,8 +36,10 @@ the contract: follow it unless a change explicitly and deliberately rewrites it.
    a leaf and its namespace cannot both be bound.
 8. **Keep the uniform `app://` origin and its isolation headers** (COOP/COEP/CORP)
    intact on every backend. SharedArrayBuffer availability depends on it.
-9. **Serve `App.FS` HTML with `html/template`** - never `text/template`. Pages
-   interpolate `View` data and must stay auto-escaped.
+9. **Serve `App.FS` bytes verbatim; pass data through bindings.** Pages are not
+   rendered or templated server-side. Expose dynamic data - including app/view
+   metadata - with a custom binding function in `App.Bind`/`View.Bind` and let
+   the page render/escape it (for example through DOM `textContent`).
 10. **Windows are frameless by default** (`View.Frame` opts into the OS frame and
     an opaque background) with full transparency; drag regions are CSS
     (`-app-region`) tracked at runtime, not native chrome.
@@ -64,8 +66,8 @@ the contract: follow it unless a change explicitly and deliberately rewrites it.
   transport (shared by Linux, BSD and macOS).
 - `app_loopback.go` - the minimal loopback HTTP server used where `app://` is not
   available (macOS, or `App.HTTP`).
-- `app_content.go` - `App.FS` resolver (`app://` paths, MIME map, HTML templating)
-  and the request/response types.
+- `app_content.go` - `App.FS` resolver (`app://` paths, MIME map) and the
+  request/response types.
 - `app_icon.go` - app icon → tray/desktop icon helpers; exports `EmbeddedIcon`
   and `ScaleIconPNG`, reused by packaging and the Android launcher icon override.
 - `app_{darwin,unix,windows}.go` - per-platform app services: icon install,
@@ -271,8 +273,9 @@ the contract: follow it unless a change explicitly and deliberately rewrites it.
   stable ids, cross-origin isolation (SharedArrayBuffer), maximize toggle; on
   Android it skips desktop-only checks and exercises the Mobile/Android bridge
   section. Extend it when adding user-visible features.
-- Serving `App.FS` HTML must escape `View` data (guarded by
-  `TestServeAppFSRendersHTMLTemplates`).
+- Serving `App.FS` returns file bytes verbatim without server-side templating
+  (guarded by `TestServeAppFSServesHTMLVerbatim`); dynamic view data is exposed
+  through bindings (guarded by `TestViewInfoBindingReplacesTemplateData`).
 
 ## Definition of done
 
