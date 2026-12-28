@@ -786,7 +786,6 @@ func Java_com_malivvan_appkit_AppkitBridge_nativeServeAsset(env *C.JNIEnv, obj C
 	resp := invokeContentFunc(w.serve, &contentRequest{
 		Method: goMethod,
 		URL:    assetOrigin + goPath,
-		View:   w.view,
 	})
 	if resp == nil || len(resp.Body) == 0 {
 		return C.createByteArray(env, nil, 0)

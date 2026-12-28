@@ -104,7 +104,7 @@ func TestFinalLoopbackHeaderAndHostSync(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		defer server.Close()
+		defer func() { _ = server.Close() }()
 		s.serveConn(server, serve)
 	}()
 	if _, err := client.Write([]byte("GET / HTTP/1.1\r\n")); err != nil {
@@ -122,7 +122,7 @@ func TestFinalLoopbackHeaderAndHostSync(t *testing.T) {
 	done2 := make(chan struct{})
 	go func() {
 		defer close(done2)
-		defer server2.Close()
+		defer func() { _ = server2.Close() }()
 		s.serveConn(server2, serve)
 	}()
 	go func() {

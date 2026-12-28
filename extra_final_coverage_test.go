@@ -16,13 +16,6 @@ import (
 	"testing/fstest"
 )
 
-func finalSwap[T any](t *testing.T, p *T, v T) {
-	t.Helper()
-	old := *p
-	*p = v
-	t.Cleanup(func() { *p = old })
-}
-
 type finalAutostartDriver struct{ enabled, disabled bool }
 
 func (d *finalAutostartDriver) enable(id string, args []string) error { d.enabled = true; return nil }
@@ -241,7 +234,7 @@ func TestFinalLoopbackBranches(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ln.Close()
+	defer func() { _ = ln.Close() }()
 	if _, err := listenLocalServer(ln.Addr().String()); err == nil {
 		t.Fatal("listenLocalServer on busy port should error")
 	}
@@ -268,7 +261,7 @@ func TestFinalLoopbackBranches(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			defer server.Close()
+			defer func() { _ = server.Close() }()
 			s.serveConn(server, serve)
 		}()
 		if input != "" {
@@ -277,7 +270,7 @@ func TestFinalLoopbackBranches(t *testing.T) {
 		if closeEarly {
 			_ = client.Close()
 		} else {
-			go io.Copy(io.Discard, client)
+			go func() { _, _ = io.Copy(io.Discard, client) }()
 		}
 		<-done
 		_ = client.Close()
