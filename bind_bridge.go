@@ -469,15 +469,20 @@ func (q *replyQueue) close() {
 	q.mu.Unlock()
 }
 
+func (w *webview) initReplies() {
+	w.replyOnce.Do(func() {
+		w.replyWake = make(chan struct{}, 1)
+		w.replyDone = make(chan struct{})
+		w.replyStopped = make(chan struct{})
+		go w.replyLoop(w.replyWake, w.replyDone, w.replyStopped)
+	})
+}
+
 // resolve queues one binding reply. A single per-view loop drains queued
 // replies and hands them to the engine together, so a burst of page->Go calls
 // costs one script evaluation while ordering stays FIFO.
 func (w *webview) resolve(id string, status int, resultJSON string) {
-	w.replyOnce.Do(func() {
-		w.replyWake = make(chan struct{}, 1)
-		w.replyDone = make(chan struct{})
-		go w.replyLoop()
-	})
+	w.initReplies()
 	if w.replies.enqueue(replyScript(id, status, resultJSON)) {
 		select {
 		case w.replyWake <- struct{}{}:
@@ -486,29 +491,30 @@ func (w *webview) resolve(id string, status int, resultJSON string) {
 	}
 }
 
-func (w *webview) replyLoop() {
+func (w *webview) replyLoop(wake <-chan struct{}, done <-chan struct{}, stopped chan<- struct{}) {
+	defer close(stopped)
 	for {
 		select {
-		case <-w.replyWake:
+		case <-wake:
 			if js := w.replies.drain(); js != "" {
 				w.evalReplyBatch(js)
 			}
-		case <-w.replyDone:
+		case <-done:
 			return
 		}
 	}
 }
 
 // stopReplies ends the per-view reply loop when the view is destroyed so a
-// closed view does not retain a goroutine.
+// closed view does not retain a goroutine. It waits for the loop to exit so
+// callers (including tests that swap engine hooks) observe a fully quiesced
+// view on return.
 func (w *webview) stopReplies() {
 	w.replyStopOnce.Do(func() {
-		w.replyOnce.Do(func() {
-			w.replyWake = make(chan struct{}, 1)
-			w.replyDone = make(chan struct{})
-		})
+		w.initReplies()
 		w.replies.close()
 		close(w.replyDone)
+		<-w.replyStopped
 	})
 }
 

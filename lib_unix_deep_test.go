@@ -120,6 +120,7 @@ func TestNewViewAndShowInitialViewStubs(t *testing.T) {
 	if err := a.Show(view); err != nil {
 		t.Fatalf("App.Show: %v", err)
 	}
+	waitIcons(t, a)
 	if view.w == nil {
 		t.Fatal("App.Show did not attach a webview")
 	}
@@ -144,10 +145,29 @@ func TestNewViewAndShowInitialViewStubs(t *testing.T) {
 	if err := a3.Show(v3); err != nil {
 		t.Fatalf("strict App.Show: %v", err)
 	}
+	waitIcons(t, a3)
 	if v3.w.events != nil {
 		t.Fatal("strict view without events grant should not install events")
 	}
 	v3.Close()
+}
+
+// waitIcons waits for the asynchronous startup icon install started by
+// App.Show, so test cleanup cannot restore stubbed GTK hooks while that
+// goroutine still reads them.
+func waitIcons(t *testing.T, a *App) {
+	t.Helper()
+	s, err := a.begin()
+	if err != nil || s == nil {
+		return
+	}
+	s.iconsMu.Lock()
+	ready := s.iconsReady
+	started := s.iconsStarted
+	s.iconsMu.Unlock()
+	if started && ready != nil {
+		<-ready
+	}
 }
 
 func TestUnixRemainingBranchStubs(t *testing.T) {

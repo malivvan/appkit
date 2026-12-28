@@ -68,6 +68,7 @@ type webview struct {
 	replyOnce      sync.Once
 	replyWake      chan struct{}
 	replyDone      chan struct{}
+	replyStopped   chan struct{}
 	replyStopOnce  sync.Once
 	eventsGlobal   string
 	onReady        func()

@@ -4,7 +4,6 @@ package appkit
 
 import (
 	"testing"
-	"time"
 )
 
 func TestReplyLoopAndBindCoverage(t *testing.T) {
@@ -13,12 +12,8 @@ func TestReplyLoopAndBindCoverage(t *testing.T) {
 	if err := w.Bind("fn", func() string { return "ok" }); err != nil {
 		t.Fatalf("webview.Bind: %v", err)
 	}
-	w.replyWake = make(chan struct{}, 1)
-	w.replyDone = make(chan struct{})
-	go w.replyLoop()
 	w.resolve("req-1", 0, `"ok"`)
 	w.resolve("req-2", -1, `"err"`)
-	time.Sleep(20 * time.Millisecond)
 	w.stopReplies()
 	w.stopReplies() // idempotent
 }

@@ -188,6 +188,7 @@ type webview struct {
 	replyOnce      sync.Once
 	replyWake      chan struct{}
 	replyDone      chan struct{}
+	replyStopped   chan struct{}
 	replyStopOnce  sync.Once
 
 	eventsGlobal string
@@ -1229,6 +1230,17 @@ func (w *webview) loadHTML(html string) {
 }
 
 func (w *webview) Init(js string) {
+	// Without a native WKUserContentController (e.g. a headless view fixture),
+	// queueing the script is pure Go state and must not require the main run
+	// loop: performOnMain blocks on a non-main goroutine when nothing is
+	// pumping the main queue.
+	w.mu.Lock()
+	if w.manager == 0 {
+		w.userScriptSrcs = append(w.userScriptSrcs, js)
+		w.mu.Unlock()
+		return
+	}
+	w.mu.Unlock()
 	performOnMain(func() {
 		w.mu.Lock()
 		defer w.mu.Unlock()
