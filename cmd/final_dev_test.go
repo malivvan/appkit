@@ -30,7 +30,7 @@ func TestFinalDevCommandErrors(t *testing.T) {
 		t.Fatal("runDev without config should fail")
 	}
 
-	root, cfg := setupFakeCmdToolchain(t)
+	_, _ = setupFakeCmdToolchain(t)
 	// Invalid ABI override.
 	t.Setenv("FAKE_ADB_MODE", "")
 	if err := runDev("", "not-an-abi", false, false, time.Millisecond); err == nil {
@@ -46,7 +46,7 @@ func TestFinalDevCommandErrors(t *testing.T) {
 	}
 
 	// Restore fake toolchain for devCycle failures.
-	root, cfg = setupFakeCmdToolchain(t)
+	root, cfg := setupFakeCmdToolchain(t)
 	adb, err := exec.LookPath("adb")
 	if err != nil {
 		adb = filepath.Join(root, "adb")

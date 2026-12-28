@@ -116,6 +116,7 @@ func TestRunDevRunBuildAndPackErrors(t *testing.T) {
 	}
 	if err := runCLI(t, "pack", "--format", "all"); err == nil {
 		// --format all starts with Android and fails at compile without an NDK.
+		t.Fatal("pack --format all without NDK should fail at compile")
 	}
 
 	// Permission preset CLI.
